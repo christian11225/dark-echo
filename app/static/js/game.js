@@ -1051,7 +1051,8 @@ async function renderBank() {
 
   let inputHtml = "";
   if (cb.status === "active") {
-    cbSelection = [];
+    // NOTE: do NOT clear cbSelection here — renderBank runs on every poll (8s)
+    // and wiping it here erased the player's in-progress input.
     inputHtml = `
       <div class="mt">
         <div class="small dim mb">Enter ${cb.digits} digits (symbols: ${symbols.join(" ")})</div>
@@ -1101,6 +1102,7 @@ async function cbStart(tier) {
   try {
     const data = await api("/api/codebreaker/start", "POST", { tier });
     if (data.state) G.state = data.state;
+    cbSelection = [];   // fresh input for a new heist
     G._cbView = data.view || data;
     renderBank();
   } catch (e) { toast(e.message, true); }
@@ -1123,6 +1125,7 @@ async function cbClose() {
   try {
     await api("/api/codebreaker/abandon", "POST");
     G._cbView = null;
+    cbSelection = [];
     await refreshState();
     renderBank();
   } catch (e) { toast(e.message, true); }
