@@ -99,7 +99,7 @@ with TestClient(app) as c:
     # login as admin
     r = c.post("/api/login", json={"username": "admin1", "password": "adminpass123"})
     check("admin login ok", r.status_code == 200)
-    r = c.post("/api/admin/users", json={"username": "player2", "email": "", "password": ""})
+    r = c.post("/api/admin/users", json={"username": "player2", "email": ""})
     check("create user ok", r.status_code == 200)
     temp_pw = r.json().get("temporary_password")
     check("random password returned", temp_pw and len(temp_pw) >= 8)

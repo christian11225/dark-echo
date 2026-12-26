@@ -114,13 +114,12 @@ async function createUser(e) {
   e.preventDefault();
   const username = $("new-username").value.trim();
   const email = $("new-email").value.trim();
-  const password = $("new-password").value;
   const isAdmin = $("new-admin").checked;
   $("create-error").textContent = "";
   $("create-ok").textContent = "";
   try {
     const data = await api("/api/admin/users", "POST", {
-      username, email, password, is_admin: isAdmin,
+      username, email, is_admin: isAdmin,
     });
     $("create-form").reset();
     await loadAll();

@@ -848,7 +848,6 @@ def api_admin_users(user: dict = Depends(admin_user)):
 
 class CreateUserBody(BaseModel):
     username: str
-    password: str = ""           # empty = generate a random one
     email: str = ""
     is_admin: bool = False
 
@@ -860,10 +859,9 @@ def api_admin_create_user(body: CreateUserBody, user: dict = Depends(admin_user)
         raise HTTPException(status_code=400, detail="Username must be at least 3 characters.")
     if db.get_user_by_username(username):
         raise HTTPException(status_code=409, detail="Username already exists.")
-    password = body.password or db.generate_random_password()
-    if len(password) < 8:
-        raise HTTPException(status_code=400, detail="Password must be at least 8 characters.")
-    # Admin-created accounts must choose their own password + TOTP on first login.
+    # Always generate a random temporary password; the player picks their own
+    # password + TOTP at first login. Admins never choose passwords directly.
+    password = db.generate_random_password()
     new_user = db.create_user(username, password, body.is_admin,
                               email=body.email.strip(),
                               must_change_password=True)

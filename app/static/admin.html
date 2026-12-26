@@ -29,8 +29,10 @@
       <input type="text" id="new-username" required minlength="3" placeholder="new_operator">
       <label for="new-email">Email <span class="dim">(optional — the player confirms it at first login)</span></label>
       <input type="email" id="new-email" placeholder="operator@example.com">
-      <label for="new-password">Password <span class="dim">(leave empty to generate a random one)</span></label>
-      <input type="password" id="new-password" placeholder="Leave empty = random">
+      <p class="dim small" style="margin:8px 0;line-height:1.5">
+        A <b>random temporary password</b> is generated automatically — you'll see it once after creation
+        and can hand it to the player. They choose their own password + 2FA at first login.
+      </p>
       <label style="display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:0.85rem;color:var(--text)">
         <input type="checkbox" id="new-admin" style="width:auto;min-height:auto">
         Grant admin rights
