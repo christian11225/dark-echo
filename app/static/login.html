@@ -99,10 +99,15 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
   }
 });
 
-// Wait for the Turnstile script (async) then render the widget.
-(function poll() {
-  if (window.turnstile) { initTurnstile(); }
-  else { setTimeout(poll, 100); }
+// Wait for the Turnstile script (async) with a 3s timeout, then render or hide.
+(function poll(tries = 0) {
+  if (window.turnstile) {
+    initTurnstile();
+  } else if (tries < 30) {
+    setTimeout(() => poll(tries + 1), 100);
+  } else {
+    document.querySelector('.turnstile-wrap').style.display = 'none';
+  }
 })();
 </script>
 </body>

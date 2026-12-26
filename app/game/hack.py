@@ -91,10 +91,31 @@ def get_hack_view(state: dict) -> dict | None:
 def _available_actions(state: dict) -> list[dict]:
     out = []
     h = state["hack"]
+    target = get_target(h["target_id"]) or {}
+    weaknesses = target.get("weaknesses", {}) if h.get("weaknesses_revealed") else {}
+    dmg_mult = ((1.0 + st.skill_bonus(state, "damage_mult")
+                 + loot_mod.gear_bonus(state, "damage_mult"))
+                * state.get("prestige_mult", 1.0))
+    trace_mult = max(0.2, 1.0 - st.skill_bonus(state, "trace_mult")
+                     + loot_mod.gear_bonus(state, "trace_mult"))
+    stealth_mult = 1.0 + st.skill_bonus(state, "stealth_mult")
     for aid, a in ALL_ACTIONS.items():
         if not engine.is_action_unlocked(state, aid):
             continue
         cd = h["cooldowns"].get(aid, 0)
+        w_mult = weaknesses.get(aid) if a["kind"] == "exploit" else None
+        eff_dmg = None
+        eff_trace = None
+        eff_reduce = None
+        if a["kind"] == "exploit":
+            m = w_mult if w_mult is not None else 1.0
+            eff_dmg = int(a["damage"] * m * dmg_mult)
+            tg = a["trace"] * trace_mult
+            if w_mult is not None and w_mult <= 0.5:
+                tg *= 1.5
+            eff_trace = int(tg)
+        elif a["kind"] == "stealth":
+            eff_reduce = int(a["trace_reduce"] * stealth_mult)
         out.append({
             "id": aid,
             "name": a["name"],
@@ -103,8 +124,12 @@ def _available_actions(state: dict) -> list[dict]:
             "ap": a.get("ap", 1),
             "cooldown": cd,
             "damage": a.get("damage"),
+            "effective_damage": eff_dmg,
             "trace": a.get("trace"),
+            "effective_trace": eff_trace,
             "trace_reduce": a.get("trace_reduce"),
+            "effective_trace_reduce": eff_reduce,
+            "weakness_mult": w_mult,
             "disabled": cd > 0 or h["ap"] < a.get("ap", 1) or h["status"] != "active",
         })
     return out
@@ -152,12 +177,14 @@ def perform_action(state: dict, action_id: str) -> dict:
 def _do_exploit(state: dict, h: dict, target: dict, aid: str, a: dict):
     weaknesses = target.get("weaknesses", {})
     mult = weaknesses.get(aid, 1.0)
-    dmg_mult = (1.0 + st.skill_bonus(state, "damage_mult")
-                + loot_mod.gear_bonus(state, "damage_mult"))
+    dmg_mult = ((1.0 + st.skill_bonus(state, "damage_mult")
+                 + loot_mod.gear_bonus(state, "damage_mult"))
+                * state.get("prestige_mult", 1.0))
     damage = a["damage"] * mult * dmg_mult
 
     crit_chance = (st.skill_bonus(state, "crit_chance")
-                   + loot_mod.gear_bonus(state, "crit_chance"))
+                   + loot_mod.gear_bonus(state, "crit_chance")
+                   + (0.15 if h.get("details_revealed") else 0.0))
     crit = random.random() < crit_chance
     if crit:
         damage *= 2.0
@@ -165,7 +192,7 @@ def _do_exploit(state: dict, h: dict, target: dict, aid: str, a: dict):
     # firing an exploit raises heat slightly over time
     h["firewall"] -= damage
     trace_mult = max(0.2, 1.0 - st.skill_bonus(state, "trace_mult")
-                     - loot_mod.gear_bonus(state, "trace_mult"))
+                     + loot_mod.gear_bonus(state, "trace_mult"))
     trace_gain = a["trace"] * trace_mult
     if mult <= 0.5:
         trace_gain *= 1.5  # using a resisted exploit is extra noisy
@@ -192,11 +219,15 @@ def _do_utility(state: dict, h: dict, aid: str, a: dict):
         h["weaknesses_revealed"] = True
         target = get_target(h["target_id"]) or {}
         weak = target.get("weaknesses", {})
-        names = [ALL_ACTIONS[e]["name"] for e in weak if e in ALL_ACTIONS]
-        _hlog(h, f"Port scan complete. Weaknesses: {', '.join(names) or 'none found'}.", "utility")
+        vulns = [f"{ALL_ACTIONS[e]['name']} (x{m})" for e, m in weak.items() if e in ALL_ACTIONS and m > 1.0]
+        resists = [f"{ALL_ACTIONS[e]['name']} (x{m})" for e, m in weak.items() if e in ALL_ACTIONS and m < 1.0]
+        parts = [f"Weaknesses: {', '.join(vulns) or 'none'}"]
+        if resists:
+            parts.append(f"Resisted: {', '.join(resists)}")
+        _hlog(h, f"Port scan complete. {' · '.join(parts)}.", "utility")
     elif effect == "reveal_details":
         h["details_revealed"] = True
-        _hlog(h, "Deep scan complete. Full target analysis available.", "utility")
+        _hlog(h, "Deep scan complete. Target telemetry unlocked (+15% crit, -15% countermeasure trace).", "utility")
     elif effect == "disconnect":
         h["status"] = "disconnected"
         _hlog(h, "You disconnect before they trace you.", "warning")
@@ -210,7 +241,9 @@ def end_turn(state: dict) -> dict:
 
     # target fights back: passive trace growth
     trace_mult = max(0.2, 1.0 - st.skill_bonus(state, "trace_mult")
-                     - loot_mod.gear_bonus(state, "trace_mult"))
+                     + loot_mod.gear_bonus(state, "trace_mult"))
+    if h.get("details_revealed"):
+        trace_mult *= 0.85
     gain = target.get("trace_rate", 5) * trace_mult
     h["trace"] = min(TRACE_MAX, h["trace"] + gain)
     _hlog(h, f"— Turn {h['turn']} ends. Target countermeasures: +{int(gain)}% trace.", "turn")
@@ -299,7 +332,8 @@ def _resolve(state: dict, h: dict, target: dict):
         # --- rarity drop roll ---
         tier = target.get("tier", 0)
         luck = st.skill_bonus(state, "luck") + loot_mod.gear_bonus(state, "luck")
-        drop = loot_mod.roll_item(tier, luck, random)
+        drop = loot_mod.roll_item(tier, luck, random,
+                                  exclude_titles=set(loot_mod.owned_titles(state)))
         if drop:
             if drop["kind"] == "cache":
                 gained = loot_mod.apply_cache_item(state, drop, loot)

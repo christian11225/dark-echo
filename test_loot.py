@@ -59,18 +59,70 @@ r = L.equip_item(s2, "a1")
 check("unequip ok", r["ok"] and not r["equipped"])
 check("gear bonus gone", L.gear_bonus(s2, "loot_mult") == 0.0)
 
-print("== max equipped ==")
+print("== max equipped & unique gear ==")
 s3 = st.default_state()
 s3["inventory"] = [
-    {"uid": f"g{i}", "id": "lucky_socks", "name": f"G{i}", "rarity": "uncommon",
+    {"uid": f"g{i}", "id": f"gear_{i}", "name": f"G{i}", "rarity": "uncommon",
      "kind": "gear", "icon": "x", "desc": "", "effect": {}, "equipped": False}
     for i in range(5)
 ]
+s3["inventory"].append(
+    {"uid": "dup0", "id": "gear_0", "name": "G0", "rarity": "uncommon",
+     "kind": "gear", "icon": "x", "desc": "", "effect": {}, "equipped": False}
+)
 for i in range(3):
-    L.equip_item(s3, f"g{i}")
+    r = L.equip_item(s3, f"g{i}")
+    check(f"equip g{i} ok", r["ok"])
+r_dup = L.equip_item(s3, "dup0")
+check("duplicate gear id blocked", not r_dup["ok"])
 r = L.equip_item(s3, "g3")
 check("4th equip blocked", not r["ok"])
 check("3 equipped", sum(1 for i in s3["inventory"] if i.get("equipped")) == 3)
+
+print("== salvage gear ==")
+r_sal_eq = L.salvage_item(s3, "g0")
+check("cannot salvage equipped", not r_sal_eq["ok"])
+c_before, d_before = s3["credits"], s3["data"]
+r_sal = L.salvage_item(s3, "g3")
+check("salvage unequipped ok", r_sal["ok"] and s3["credits"] > c_before and s3["data"] > d_before)
+check("salvaged item removed", all(i["uid"] != "g3" for i in s3["inventory"]))
+
+print("== trace_mult gear sign ==")
+s_tr = st.default_state()
+s_tr["inventory"] = [
+    {"uid": "pc", "id": "phantom_cloak", "name": "Phantom Cloak", "rarity": "epic",
+     "kind": "gear", "icon": "x", "desc": "", "effect": {"trace_mult": -0.15}, "equipped": True}
+]
+hack.start_hack(s_tr, "tut1")
+hack.perform_action(s_tr, "sqli")  # base trace 12 -> with -15% should be 10.2, NOT 13.8
+check("phantom cloak lowers trace", s_tr["hack"]["trace"] < 12.0)
+
+print("== prestige preserves loot & achievements ==")
+s_pr = st.default_state()
+s_pr["level"] = 12
+s_pr["inventory"] = [{"uid": "ec", "id": "echo_core", "name": "The Echo Core", "rarity": "legendary",
+                      "kind": "gear", "icon": "x", "desc": "", "effect": {"all_mult": 0.5}, "equipped": True}]
+s_pr["active_title"] = "Ghost"
+s_pr["achievements"] = ["first_blood"]
+s_pr["seen_hints"] = ["hack"]
+res_pr = engine.do_prestige(s_pr)
+check("prestige ok", res_pr["ok"])
+ns = res_pr["state"]
+check("prestige keeps inventory", len(ns["inventory"]) == 1 and ns["inventory"][0]["id"] == "echo_core")
+check("prestige keeps title", ns["active_title"] == "Ghost")
+check("prestige keeps achievements", "first_blood" in ns["achievements"])
+check("prestige keeps seen_hints", "hack" in ns["seen_hints"])
+
+print("== deep scan bonus ==")
+s_ds = st.default_state()
+s_ds["level"] = 5
+hack.start_hack(s_ds, "tut1")
+hack.perform_action(s_ds, "deepscan")
+v_ds = hack.get_hack_view(s_ds)
+check("deepscan reveals target loot & trace_rate", v_ds["target"]["loot"] is not None and v_ds["target"]["trace_rate"] is not None)
+hack.end_turn(s_ds)
+# tut1 trace_rate=4, with -15% deep scan -> 3.4
+check("deepscan lowers countermeasure trace", s_ds["hack"]["trace"] < 4.0)
 
 print("== achievements ==")
 s4 = st.default_state()

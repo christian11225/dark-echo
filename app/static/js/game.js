@@ -7,6 +7,8 @@ const G = {
   targets: [],
   currentTab: "dashboard",
   pollTimer: null,
+  tickTimer: null,
+  lastStateAt: 0,
   firstLoad: true,
 };
 
@@ -152,11 +154,26 @@ async function dismissHint(tab) {
 
 // ---------- state ------------------------------------------------------------
 
+async function applyState(newState, data = {}) {
+  const prevLevel = G.state ? G.state.resources.level : null;
+  G.state = newState;
+  G.lastStateAt = Date.now();
+  if (data.achievements_unlocked) {
+    data.achievements_unlocked.forEach(a => toast(`🏆 Achievement: ${a.name}`, false));
+  }
+  if (prevLevel !== null && newState.resources.level !== prevLevel) {
+    await refreshContent();
+  }
+  render();
+}
+
 async function refreshState() {
   try {
     const data = await api("/api/state");
     const gains = data.gains || { elapsed: 0, credits: 0, data: 0 };
+    const prevLevel = G.state ? G.state.resources.level : null;
     G.state = data;
+    G.lastStateAt = Date.now();
 
     // random idle event notification
     if (gains.event && !G.firstLoad) {
@@ -167,6 +184,10 @@ async function refreshState() {
       data.achievements_unlocked.forEach(a => {
         toast(`🏆 Achievement: ${a.name}`, false);
       });
+    }
+
+    if (prevLevel !== null && data.resources.level !== prevLevel) {
+      await refreshContent();
     }
 
     if (G.firstLoad) {
@@ -234,6 +255,7 @@ function render() {
   if (G.currentTab === "skills") renderSkills();
   if (G.currentTab === "loot") renderLoot();
   if (G.currentTab === "prestige") renderPrestige();
+  if (G.currentTab === "ranks") renderRanks();
 
   // loot tab badge: show inventory count
   const invCount = (s.inventory || []).length;
@@ -344,12 +366,13 @@ function renderHack() {
     weaknessHtml = `<div class="weakness-list">${names}</div>`;
   }
 
-  const lootHtml = h.loot ? `
+  const lootHtml = t.loot ? `
     <div class="small dim center mb">
-      Loot: <span class="green">${fmt(h.loot.credits)} cr</span> ·
-      <span class="blue">${fmt(h.loot.data)} data</span> ·
-      ${fmt(h.loot.xp)} xp · <span class="amber">${fmt(h.loot.rep)} rep</span>
-      · trace rate +${t.trace_rate}/turn
+      Telemetry: <span class="green">${fmt(t.loot.credits)} cr</span> ·
+      <span class="blue">${fmt(t.loot.data)} data</span> ·
+      ${fmt(t.loot.xp)} xp · <span class="amber">${fmt(t.loot.rep)} rep</span>
+      · trace +${t.trace_rate}/turn
+      <span class="tag green">Deep Scan: +15% crit, -15% trace</span>
     </div>` : "";
 
   const apDots = Array.from({ length: h.ap_max }, (_, i) =>
@@ -407,21 +430,33 @@ function renderHack() {
       </div>
       ${dropHtml}
       ${achHtml}
-      <button class="btn primary block mt" onclick="closeHack()">Continue</button>`;
+      <div class="flex mt">
+        <button class="btn primary" style="flex:1" onclick="rehack('${esc(t.id)}')">↻ Hack again</button>
+        <button class="btn" style="flex:1" onclick="closeHack()">Back to Targets</button>
+      </div>`;
   }
 
   const actionsHtml = h.status === "active" ? `
     <div class="ap-dots">${apDots}</div>
     <div class="small center dim mb">${h.ap}/${h.ap_max} AP · Turn ${h.turn}/${h.turn_limit}</div>
     <div class="action-grid">
-      ${h.actions.map(a => `
+      ${h.actions.map((a, idx) => {
+        const dmg = a.effective_damage != null ? a.effective_damage : a.damage;
+        const tr = a.effective_trace != null ? a.effective_trace : a.trace;
+        const trRed = a.effective_trace_reduce != null ? a.effective_trace_reduce : a.trace_reduce;
+        const wBadge = a.weakness_mult != null && a.weakness_mult !== 1
+          ? ` <span class="tag ${a.weakness_mult > 1 ? "green" : "red"}">x${a.weakness_mult}</span>`
+          : "";
+        const kbd = idx < 9 ? `<span class="kbd-hint">${idx + 1}</span>` : "";
+        return `
         <button class="btn action-btn ${a.kind}" data-action="${a.id}"
           onclick="hackAction('${a.id}')" ${a.disabled ? "disabled" : ""}>
-          <span class="aname">${esc(a.name)}</span>
+          <span class="aname-row"><span class="aname">${esc(a.name)}${wBadge}</span>${kbd}</span>
           <span class="ameta">${a.ap} AP${a.cooldown > 0 ? ` · ⏳ ${a.cooldown}` : ""}${
-            a.damage ? ` · ${a.damage} dmg · +${a.trace}% trace` : ""}${
-            a.trace_reduce ? ` · -${a.trace_reduce}% trace` : ""}</span>
-        </button>`).join("")}
+            dmg ? ` · ${fmt(dmg)} dmg · +${tr}% trace` : ""}${
+            trRed ? ` · -${trRed}% trace` : ""}</span>
+        </button>`;
+      }).join("")}
     </div>
     <button class="btn block mt" onclick="endTurn()">End Turn ▸ (target counterattacks)</button>
   ` : resultHtml;
@@ -455,8 +490,8 @@ function renderHack() {
 async function hackAction(actionId) {
   try {
     const data = await api("/api/hack/action", "POST", { action_id: actionId });
-    if (data.state) G.state = data.state;
-    render();
+    if (data.state) await applyState(data.state, data);
+    else render();
   } catch (e) {
     toast(e.message, true);
     refreshState();
@@ -466,8 +501,8 @@ async function hackAction(actionId) {
 async function endTurn() {
   try {
     const data = await api("/api/hack/endturn", "POST");
-    if (data.state) G.state = data.state;
-    render();
+    if (data.state) await applyState(data.state, data);
+    else render();
   } catch (e) {
     toast(e.message, true);
   }
@@ -478,6 +513,17 @@ async function closeHack() {
     await api("/api/hack/abandon", "POST");
     await refreshState();
     switchTab("targets");
+  } catch (e) {
+    toast(e.message, true);
+  }
+}
+
+async function rehack(targetId) {
+  try {
+    await api("/api/hack/abandon", "POST");
+    await api("/api/hack/start", "POST", { target_id: targetId });
+    await refreshState();
+    switchTab("hack");
   } catch (e) {
     toast(e.message, true);
   }
@@ -505,7 +551,7 @@ function renderScripts() {
           <span class="small ${s.resources.credits >= sc.cost ? "green" : "red"}">${fmt(sc.cost)} credits</span>
           <span class="flex">
             <button class="btn small" onclick="buyScript('${sid}',1)" ${locked || s.resources.credits < sc.cost ? "disabled" : ""}>Buy</button>
-            <button class="btn small" onclick="buyScript('${sid}',10)" ${locked || s.resources.credits < sc.cost ? "disabled" : ""}>x10</button>
+            <button class="btn small" onclick="buyScript('${sid}',10)" ${locked || s.resources.credits < (sc.cost_10 || sc.cost * 10) ? "disabled" : ""}>x10</button>
             <button class="btn small" onclick="buyScript('${sid}',-1)" ${locked || s.resources.credits < sc.cost ? "disabled" : ""}>Max</button>
           </span>
         </div>
@@ -628,6 +674,7 @@ function effectSummary(effect) {
   if (effect.credits_mult_perm) parts.push(`${pct(effect.credits_mult_perm)} hack credits`);
   if (effect.data_mult_perm) parts.push(`${pct(effect.data_mult_perm)} data`);
   if (effect.all_mult) parts.push(`${pct(effect.all_mult)} ALL output`);
+  if (effect.luck) parts.push(`${pct(effect.luck)} luck`);
   return parts.join(", ");
 }
 
@@ -636,6 +683,7 @@ async function renderLoot() {
   let data;
   try { data = await api("/api/inventory"); } catch (e) { return; }
   const inv = data.items || [];
+  const salvageMap = data.salvage_values || {};
 
   $("inv-count").textContent = `${inv.length} item${inv.length === 1 ? "" : "s"}`;
   $("inv-equipped").textContent = `${data.equipped_count}/${data.max_equipped}`;
@@ -649,7 +697,12 @@ async function renderLoot() {
   if (inv.length === 0) {
     html = '<p class="dim small">No items yet. Win hacks to find loot — higher-tier targets drop better rarities.</p>';
   }
-  const itemCard = (i) => `
+  const itemCard = (i) => {
+    const sv = salvageMap[i.rarity];
+    const salvageBtn = i.kind === "gear" && !i.equipped && sv
+      ? `<button class="btn small danger" onclick="salvageItem('${i.uid}')" title="Salvage for +${fmt(sv.credits)} cr, +${fmt(sv.data)} data">Salvage (+${fmt(sv.credits)} cr)</button>`
+      : "";
+    return `
     <div class="card rarity-card rarity-${i.rarity} inv-item ${i.equipped ? "equipped" : ""}">
       <div class="row">
         <div class="title"><span class="icon">${i.icon}</span><span class="rname">${esc(i.name)}</span>
@@ -664,6 +717,7 @@ async function renderLoot() {
           <button class="btn small ${i.equipped ? "danger" : "primary"}" onclick="equipItem('${i.uid}')">
             ${i.equipped ? "Unequip" : "Equip"}
           </button>
+          ${salvageBtn}
         </div>` : ""}
       ${i.kind === "title" ? `
         <div class="row mt">
@@ -673,6 +727,7 @@ async function renderLoot() {
           </button>
         </div>` : ""}
     </div>`;
+  };
 
   if (gear.length) html += `<h3 class="small dim mb">// GEAR</h3><div class="inv-grid">${gear.map(itemCard).join("")}</div>`;
   if (titles.length) html += `<h3 class="small dim mb mt">// TITLE ITEMS</h3><div class="inv-grid">${titles.map(itemCard).join("")}</div>`;
@@ -719,9 +774,19 @@ function rewardText(reward) {
 async function equipItem(uid) {
   try {
     const data = await api("/api/inventory/equip", "POST", { uid });
-    if (data.state) G.state = data.state;
-    render();
+    if (data.state) await applyState(data.state, data);
+    else render();
     if (data.ok) toast(data.equipped ? `${data.item} equipped.` : `${data.item} unequipped.`);
+    else toast(data.error || "Failed.", true);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function salvageItem(uid) {
+  try {
+    const data = await api("/api/inventory/salvage", "POST", { uid });
+    if (data.state) await applyState(data.state, data);
+    else render();
+    if (data.ok) toast(`Salvaged ${data.item}: +${fmt(data.credits)} cr, +${fmt(data.data)} data.`);
     else toast(data.error || "Failed.", true);
   } catch (e) { toast(e.message, true); }
 }
@@ -744,7 +809,8 @@ function renderPrestige() {
   $("prestige-content").innerHTML = `
     <p class="small dim">Burn your current identity and start over — but leave a permanent echo behind.
     You keep: <span class="green">reputation</span>, <span class="green">researched actions</span>,
-    <span class="green">cleared targets</span> and a permanent <span class="amber">output multiplier</span>.</p>
+    <span class="green">cleared targets</span>, <span class="green">gear, titles &amp; achievements</span>,
+    and a permanent <span class="amber">output &amp; exploit damage multiplier</span>.</p>
     <div class="card mt">
       <div class="row">
         <span>Current multiplier</span><span class="amber">x${s.prestige_mult}</span>
@@ -781,9 +847,9 @@ function confirmPrestige() {
   showModal(`
     <h2>// BURN IDENTITY?</h2>
     <p class="small">This resets your level, credits, data, scripts and skills.
-    You gain a permanent <span class="amber">+${s.prestige_gain}</span> output multiplier
+    You gain a permanent <span class="amber">+${s.prestige_gain}</span> output &amp; damage multiplier
     (total becomes x${(s.prestige_mult + s.prestige_gain).toFixed(2)}).</p>
-    <p class="small dim mt">Reputation, research and cleared targets are kept.</p>
+    <p class="small dim mt">Reputation, research, cleared targets, gear, titles and achievements are kept.</p>
     <div class="flex mt">
       <button class="btn danger" onclick="doPrestige()">Yes, burn it</button>
       <button class="btn" onclick="hideModal()">Cancel</button>
@@ -797,6 +863,10 @@ async function doPrestige() {
     hideModal();
     if (data.ok) {
       G.state = data.state;
+      G.lastStateAt = Date.now();
+      if (data.achievements_unlocked) {
+        data.achievements_unlocked.forEach(a => toast(`🏆 Achievement: ${a.name}`, false));
+      }
       await refreshContent();
       render();
       toast(`Identity burned. Multiplier is now x${data.state.prestige_mult}.`);
@@ -806,6 +876,29 @@ async function doPrestige() {
   } catch (e) {
     toast(e.message, true);
   }
+}
+
+// ---------- leaderboard / ranks ---------------------------------------------------------
+
+async function renderRanks() {
+  const tbody = $("ranks-tbody");
+  if (!tbody) return;
+  let data;
+  try { data = await api("/api/leaderboard"); } catch (e) { return; }
+  const ops = data.operators || [];
+  tbody.innerHTML = ops.map((o, idx) => `
+    <tr class="${o.is_me ? "me-row" : ""}">
+      <td data-label="#">${idx + 1}</td>
+      <td data-label="Operator">
+        <span class="${o.is_me ? "green" : ""}">${esc(o.username)}</span>
+        ${o.title ? `<span class="player-title">«${esc(o.title)}»</span>` : ""}
+      </td>
+      <td data-label="Level">${o.level}</td>
+      <td data-label="Prestige">${o.prestiges > 0 ? `<span class="amber">${o.prestiges} (x${o.prestige_mult})</span>` : '<span class="dim">0</span>'}</td>
+      <td data-label="Cleared">${o.cleared}</td>
+      <td data-label="Hacks Won">${o.hacks_won}</td>
+      <td data-label="Rep">${fmt(o.rep)}</td>
+    </tr>`).join("") || '<tr><td colspan="7" class="dim">No operators yet.</td></tr>';
 }
 
 async function layLow() {
@@ -834,7 +927,46 @@ function switchTab(name) {
   if (name === "skills") renderSkills();
   if (name === "loot") renderLoot();
   if (name === "prestige") renderPrestige();
+  if (name === "ranks") renderRanks();
   maybeShowHint(name);
+}
+
+// ---------- keyboard shortcuts & smooth 1s ticker -------------------------------------
+
+function onKeyDown(e) {
+  const tag = (e.target && e.target.tagName) || "";
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  if (e.key === "Escape") {
+    hideModal();
+    return;
+  }
+  if (G.currentTab !== "hack") return;
+  const h = G.state && G.state.hack;
+  if (!h || h.status !== "active") return;
+  if (e.key >= "1" && e.key <= "9") {
+    const idx = parseInt(e.key, 10) - 1;
+    const act = h.actions && h.actions[idx];
+    if (act && !act.disabled) {
+      e.preventDefault();
+      hackAction(act.id);
+    }
+  } else if (e.key === " ") {
+    e.preventDefault();
+    endTurn();
+  }
+}
+
+function startClientTicker() {
+  clearInterval(G.tickTimer);
+  G.tickTimer = setInterval(() => {
+    const s = G.state;
+    if (!s || !G.lastStateAt) return;
+    if (s.rates.credits <= 0 && s.rates.data <= 0) return;
+    const dt = Math.max(0, (Date.now() - G.lastStateAt) / 1000);
+    if (dt > 20) return; // wait for next server sync
+    $("res-credits").textContent = fmt(s.resources.credits + s.rates.credits * dt);
+    $("res-data").textContent = fmt(s.resources.data + s.rates.data * dt);
+  }, 1000);
 }
 
 // ---------- boot -----------------------------------------------------------------------------
@@ -852,10 +984,12 @@ async function boot() {
   $("modal-backdrop").addEventListener("click", (e) => {
     if (e.target === $("modal-backdrop")) hideModal();
   });
+  document.addEventListener("keydown", onKeyDown);
 
   await refreshContent();
   await refreshState();
 
+  startClientTicker();
   // poll: fast during an active hack, slow otherwise
   schedulePoll();
 }

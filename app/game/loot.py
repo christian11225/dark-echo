@@ -52,8 +52,8 @@ ITEMS = {
     },
     "lucky_socks": {
         "name": "Lucky Socks", "rarity": "uncommon", "kind": "gear", "icon": "🧦",
-        "desc": "+3% loot from all hacks. Don't ask.",
-        "effect": {"loot_mult": 0.03},
+        "desc": "+3% loot from all hacks, +50% luck. Don't ask.",
+        "effect": {"loot_mult": 0.03, "luck": 0.5},
     },
     "coffee_iv": {
         "name": "Coffee IV Drip", "rarity": "uncommon", "kind": "gear", "icon": "☕",
@@ -167,23 +167,27 @@ def roll_rarity(tier: int, luck: float, rng: random.Random) -> str | None:
     return "common"
 
 
-def roll_item(tier: int, luck: float, rng: random.Random) -> dict | None:
+def roll_item(tier: int, luck: float, rng: random.Random,
+              exclude_titles: set[str] | None = None) -> dict | None:
     """Roll a concrete item drop for a hack win. Returns item instance or None."""
     rarity = roll_rarity(tier, luck, rng)
     if rarity is None:
         return None
+    exclude_titles = exclude_titles or set()
+
+    def _allowed(iid: str, it: dict, r: str) -> bool:
+        if it["rarity"] != r or ITEM_MIN_TIER.get(iid, 0) > tier:
+            return False
+        if it["kind"] == "title" and it.get("effect", {}).get("title") in exclude_titles:
+            return False
+        return True
+
     # candidate items of this rarity that are allowed at this tier
-    candidates = [
-        iid for iid, it in ITEMS.items()
-        if it["rarity"] == rarity and ITEM_MIN_TIER.get(iid, 0) <= tier
-    ]
+    candidates = [iid for iid, it in ITEMS.items() if _allowed(iid, it, rarity)]
     if not candidates:
         # fall back to a lower rarity that has candidates
         for r in reversed(RARITY_ORDER):
-            candidates = [
-                iid for iid, it in ITEMS.items()
-                if it["rarity"] == r and ITEM_MIN_TIER.get(iid, 0) <= tier
-            ]
+            candidates = [iid for iid, it in ITEMS.items() if _allowed(iid, it, r)]
             if candidates:
                 rarity = r
                 break
@@ -233,6 +237,15 @@ def gear_bonus(state: dict, effect_key: str) -> float:
     return total
 
 
+SALVAGE_VALUES = {
+    "common":    {"credits": 100,   "data": 25},
+    "uncommon":  {"credits": 350,   "data": 90},
+    "rare":      {"credits": 1500,  "data": 400},
+    "epic":      {"credits": 6000,  "data": 1500},
+    "legendary": {"credits": 25000, "data": 6000},
+}
+
+
 def equip_item(state: dict, uid: str) -> dict:
     inv = state.get("inventory", [])
     item = next((i for i in inv if i["uid"] == uid), None)
@@ -243,11 +256,33 @@ def equip_item(state: dict, uid: str) -> dict:
     if item.get("equipped"):
         item["equipped"] = False
         return {"ok": True, "equipped": False, "item": item["name"]}
+    if any(i.get("equipped") and i.get("id") == item.get("id") for i in inv):
+        return {"ok": False, "error": f"You already have {item['name']} equipped."}
     equipped_count = sum(1 for i in inv if i.get("kind") == "gear" and i.get("equipped"))
     if equipped_count >= MAX_EQUIPPED:
         return {"ok": False, "error": f"Max {MAX_EQUIPPED} gear items equipped. Unequip one first."}
     item["equipped"] = True
     return {"ok": True, "equipped": True, "item": item["name"]}
+
+
+def salvage_item(state: dict, uid: str) -> dict:
+    """Recycle an unequipped gear item for credits and data."""
+    inv = state.get("inventory", [])
+    idx = next((idx for idx, i in enumerate(inv) if i["uid"] == uid), None)
+    if idx is None:
+        return {"ok": False, "error": "Item not found."}
+    item = inv[idx]
+    if item.get("kind") != "gear":
+        return {"ok": False, "error": "Only gear can be salvaged."}
+    if item.get("equipped"):
+        return {"ok": False, "error": "Unequip the item before salvaging."}
+    val = SALVAGE_VALUES.get(item.get("rarity", "common"), SALVAGE_VALUES["common"])
+    inv.pop(idx)
+    state["credits"] += val["credits"]
+    state["data"] += val["data"]
+    state["total_earned"] = state.get("total_earned", 0.0) + val["credits"]
+    st.add_log(state, f"Salvaged {item['name']} for +{val['credits']} credits, +{val['data']} data.", "market")
+    return {"ok": True, "item": item["name"], "credits": val["credits"], "data": val["data"]}
 
 
 def set_title(state: dict, title: str | None) -> dict:
@@ -256,5 +291,7 @@ def set_title(state: dict, title: str | None) -> dict:
 
 
 def owned_titles(state: dict) -> list[str]:
-    return [i["effect"]["title"] for i in state.get("inventory", [])
-            if i.get("kind") == "title" and "title" in i.get("effect", {})]
+    return list(dict.fromkeys(
+        i["effect"]["title"] for i in state.get("inventory", [])
+        if i.get("kind") == "title" and "title" in i.get("effect", {})
+    ))
