@@ -1,0 +1,305 @@
+"""
+Dark Echo — tactical hack engine.
+Turn-based hacking: spend AP on exploits (damage the firewall, raise trace),
+stealth (lower trace) and utility (scan / disconnect). Beat the firewall
+before your trace hits 100% or the turn limit runs out.
+"""
+
+import random
+import time
+from .content import (ALL_ACTIONS, EXPLOITS, STEALTH, UTILITY,
+                      get_target, available_targets)
+from . import state as st
+from . import engine
+
+TRACE_MAX = 100.0
+BASE_AP = 3
+
+
+# --- session lifecycle --------------------------------------------------------
+
+def start_hack(state: dict, target_id: str) -> dict:
+    if state.get("hack") and state["hack"].get("status") == "active":
+        return {"ok": False, "error": "A hack is already in progress."}
+    target = get_target(target_id)
+    if not target:
+        return {"ok": False, "error": "Unknown target."}
+    if state["level"] < target["req_level"]:
+        return {"ok": False, "error": f"Requires level {target['req_level']}."}
+    if state["rep"] < target["req_rep"]:
+        return {"ok": False, "error": f"Requires {target['req_rep']} reputation."}
+
+    ap_max = BASE_AP + int(st.skill_bonus(state, "ap_bonus"))
+    state["hack"] = {
+        "target_id": target_id,
+        "firewall": float(target["firewall"]),
+        "firewall_max": float(target["firewall"]),
+        "trace": 0.0,
+        "turn": 1,
+        "turn_limit": target["turn_limit"],
+        "ap": ap_max,
+        "ap_max": ap_max,
+        "cooldowns": {},
+        "weaknesses_revealed": False,
+        "details_revealed": False,
+        "log": [{"msg": f"Connecting to {target['name']}…", "kind": "info"},
+                {"msg": f"Firewall detected: {target['firewall']} units.", "kind": "info"}],
+        "status": "active",
+        "started_at": int(time.time()),
+    }
+    st.add_log(state, f"Started hacking {target['name']}.", "hack")
+    return {"ok": True}
+
+
+def get_hack_view(state: dict) -> dict | None:
+    """Public view of the active hack session for the frontend."""
+    h = state.get("hack")
+    if not h:
+        return None
+    target = get_target(h["target_id"]) or {}
+    weaknesses = target.get("weaknesses", {})
+    return {
+        "target": {
+            "id": target.get("id"),
+            "name": target.get("name"),
+            "desc": target.get("desc", ""),
+            "tier": target.get("tier", 0),
+            "trace_rate": target.get("trace_rate", 0) if h["details_revealed"] else None,
+            "loot": target.get("loot") if h["details_revealed"] else None,
+        },
+        "firewall": max(0.0, h["firewall"]),
+        "firewall_max": h["firewall_max"],
+        "trace": h["trace"],
+        "turn": h["turn"],
+        "turn_limit": h["turn_limit"],
+        "ap": h["ap"],
+        "ap_max": h["ap_max"],
+        "cooldowns": h["cooldowns"],
+        "weaknesses": weaknesses if h["weaknesses_revealed"] else None,
+        "log": h["log"][-30:],
+        "status": h["status"],
+        "actions": _available_actions(state),
+    }
+
+
+def _available_actions(state: dict) -> list[dict]:
+    out = []
+    h = state["hack"]
+    for aid, a in ALL_ACTIONS.items():
+        if not engine.is_action_unlocked(state, aid):
+            continue
+        cd = h["cooldowns"].get(aid, 0)
+        out.append({
+            "id": aid,
+            "name": a["name"],
+            "desc": a["desc"],
+            "kind": a["kind"],
+            "ap": a.get("ap", 1),
+            "cooldown": cd,
+            "damage": a.get("damage"),
+            "trace": a.get("trace"),
+            "trace_reduce": a.get("trace_reduce"),
+            "disabled": cd > 0 or h["ap"] < a.get("ap", 1) or h["status"] != "active",
+        })
+    return out
+
+
+# --- actions -------------------------------------------------------------------
+
+def _hlog(h: dict, msg: str, kind: str = "info"):
+    h["log"].append({"msg": msg, "kind": kind})
+    h["log"] = h["log"][-40:]
+
+
+def perform_action(state: dict, action_id: str) -> dict:
+    h = state.get("hack")
+    if not h or h["status"] != "active":
+        return {"ok": False, "error": "No active hack."}
+    a = ALL_ACTIONS.get(action_id)
+    if not a:
+        return {"ok": False, "error": "Unknown action."}
+    if not engine.is_action_unlocked(state, action_id):
+        return {"ok": False, "error": "Action not unlocked."}
+    if h["cooldowns"].get(action_id, 0) > 0:
+        return {"ok": False, "error": "Action is on cooldown."}
+    ap_cost = a.get("ap", 1)
+    if h["ap"] < ap_cost:
+        return {"ok": False, "error": "Not enough AP. End your turn."}
+
+    target = get_target(h["target_id"]) or {}
+    h["ap"] -= ap_cost
+    if a.get("cooldown", 0) > 0:
+        h["cooldowns"][action_id] = a["cooldown"] + 1  # +1: ticks down at end of turn
+
+    kind = a["kind"]
+    if kind == "exploit":
+        _do_exploit(state, h, target, action_id, a)
+    elif kind == "stealth":
+        _do_stealth(state, h, action_id, a)
+    elif kind == "utility":
+        _do_utility(state, h, action_id, a)
+
+    _check_status(state, h, target)
+    return {"ok": True, "view": get_hack_view(state)}
+
+
+def _do_exploit(state: dict, h: dict, target: dict, aid: str, a: dict):
+    weaknesses = target.get("weaknesses", {})
+    mult = weaknesses.get(aid, 1.0)
+    dmg_mult = 1.0 + st.skill_bonus(state, "damage_mult")
+    damage = a["damage"] * mult * dmg_mult
+
+    crit_chance = st.skill_bonus(state, "crit_chance")
+    crit = random.random() < crit_chance
+    if crit:
+        damage *= 2.0
+
+    # firing an exploit raises heat slightly over time
+    h["firewall"] -= damage
+    trace_mult = max(0.2, 1.0 - st.skill_bonus(state, "trace_mult"))
+    trace_gain = a["trace"] * trace_mult
+    if mult <= 0.5:
+        trace_gain *= 1.5  # using a resisted exploit is extra noisy
+    h["trace"] = min(TRACE_MAX, h["trace"] + trace_gain)
+
+    weak_msg = f" (weakness! x{mult})" if mult > 1.0 else (f" (resisted x{mult})" if mult < 1.0 else "")
+    crit_msg = " 💥 CRIT!" if crit else ""
+    _hlog(h, f"{a['name']} → {int(damage)} firewall damage{weak_msg}{crit_msg} "
+             f"(+{int(trace_gain)}% trace)", "exploit")
+
+
+def _do_stealth(state: dict, h: dict, aid: str, a: dict):
+    stealth_mult = 1.0 + st.skill_bonus(state, "stealth_mult")
+    reduce = a["trace_reduce"] * stealth_mult
+    before = h["trace"]
+    h["trace"] = max(0.0, h["trace"] - reduce)
+    _hlog(h, f"{a['name']} → trace -{int(before - h['trace'])}% "
+             f"(now {int(h['trace'])}%)", "stealth")
+
+
+def _do_utility(state: dict, h: dict, aid: str, a: dict):
+    effect = a.get("effect")
+    if effect == "reveal_weaknesses":
+        h["weaknesses_revealed"] = True
+        target = get_target(h["target_id"]) or {}
+        weak = target.get("weaknesses", {})
+        names = [ALL_ACTIONS[e]["name"] for e in weak if e in ALL_ACTIONS]
+        _hlog(h, f"Port scan complete. Weaknesses: {', '.join(names) or 'none found'}.", "utility")
+    elif effect == "reveal_details":
+        h["details_revealed"] = True
+        _hlog(h, "Deep scan complete. Full target analysis available.", "utility")
+    elif effect == "disconnect":
+        h["status"] = "disconnected"
+        _hlog(h, "You disconnect before they trace you.", "warning")
+
+
+def end_turn(state: dict) -> dict:
+    h = state.get("hack")
+    if not h or h["status"] != "active":
+        return {"ok": False, "error": "No active hack."}
+    target = get_target(h["target_id"]) or {}
+
+    # target fights back: passive trace growth
+    trace_mult = max(0.2, 1.0 - st.skill_bonus(state, "trace_mult"))
+    gain = target.get("trace_rate", 5) * trace_mult
+    h["trace"] = min(TRACE_MAX, h["trace"] + gain)
+    _hlog(h, f"— Turn {h['turn']} ends. Target countermeasures: +{int(gain)}% trace.", "turn")
+
+    h["turn"] += 1
+    h["ap"] = h["ap_max"]
+    for aid in list(h["cooldowns"]):
+        h["cooldowns"][aid] -= 1
+        if h["cooldowns"][aid] <= 0:
+            del h["cooldowns"][aid]
+
+    if h["turn"] > h["turn_limit"]:
+        h["status"] = "lost"
+        h["loss_reason"] = "The connection was terminated by the target."
+        _hlog(h, "Connection terminated — out of turns!", "danger")
+
+    _check_status(state, h, target)
+    return {"ok": True, "view": get_hack_view(state)}
+
+
+# --- resolution -----------------------------------------------------------------
+
+def _check_status(state: dict, h: dict, target: dict):
+    if h["status"] != "active":
+        if h["status"] in ("won", "lost", "disconnected"):
+            _resolve(state, h, target)
+        return
+    if h["firewall"] <= 0:
+        h["status"] = "won"
+        _hlog(h, "🔓 FIREWALL BREACHED! Access granted.", "success")
+        _resolve(state, h, target)
+    elif h["trace"] >= TRACE_MAX:
+        h["status"] = "lost"
+        h["loss_reason"] = "Your trace hit 100% — they found you."
+        _hlog(h, "🚨 TRACE COMPLETE — you've been identified!", "danger")
+        _resolve(state, h, target)
+
+
+def _resolve(state: dict, h: dict, target: dict):
+    """Apply rewards/penalties once when a hack ends. Idempotent via flag."""
+    if h.get("resolved"):
+        return
+    h["resolved"] = True
+    loot = target.get("loot", {"credits": 0, "data": 0, "xp": 0, "rep": 0})
+    status = h["status"]
+
+    if status == "won":
+        mult = state.get("prestige_mult", 1.0)
+        # Ghost bonus: low trace at completion
+        ghost_bonus = 0.0
+        if h["trace"] < 40:
+            ghost_bonus = st.skill_bonus(state, "ghost_loot")
+        bonus = 1.0 + ghost_bonus
+        credits = int(loot["credits"] * mult * bonus)
+        data = int(loot["data"] * mult * bonus)
+        xp = int(loot["xp"] * bonus)
+        rep = loot["rep"]
+
+        state["credits"] += credits
+        state["data"] += data
+        state["total_earned"] = state.get("total_earned", 0.0) + credits
+        state["rep"] += rep
+        state["hacks_won"] = state.get("hacks_won", 0) + 1
+        if target.get("id") not in state.setdefault("cleared", []):
+            state["cleared"].append(target.get("id"))
+        levels = st.grant_xp(state, xp)
+        engine.add_heat(state, 4 + target.get("tier", 0) * 3)
+
+        h["loot_earned"] = {"credits": credits, "data": data, "xp": xp, "rep": rep}
+        ghost_msg = f" Ghost bonus +{int(ghost_bonus * 100)}%!" if ghost_bonus else ""
+        _hlog(h, f"Loot: +{credits} credits, +{data} data, +{xp} XP, +{rep} rep.{ghost_msg}", "success")
+        st.add_log(state, f"Hacked {target.get('name')}: +{credits} credits, +{rep} rep.", "success")
+        if levels:
+            _hlog(h, f"Level up! Now level {state['level']}.", "level")
+
+    elif status == "lost":
+        penalty = state["credits"] * 0.10
+        state["credits"] -= penalty
+        state["hacks_lost"] = state.get("hacks_lost", 0) + 1
+        engine.add_heat(state, 18)
+        consolation_xp = int(loot.get("xp", 50) * 0.15)
+        st.grant_xp(state, consolation_xp)
+        h["loot_earned"] = {"credits": -int(penalty), "xp": consolation_xp}
+        _hlog(h, f"Caught! You lost {int(penalty)} credits in damages. Heat +18.", "danger")
+        st.add_log(state, f"Caught hacking {target.get('name')}. Lost {int(penalty)} credits.", "danger")
+
+    elif status == "disconnected":
+        # partial loot proportional to firewall damage dealt
+        progress = 1.0 - max(0.0, h["firewall"]) / max(1.0, h["firewall_max"])
+        fraction = 0.5 * progress
+        credits = int(loot.get("credits", 0) * fraction)
+        data = int(loot.get("data", 0) * fraction)
+        state["credits"] += credits
+        state["data"] += data
+        h["loot_earned"] = {"credits": credits, "data": data}
+        _hlog(h, f"Disconnected with partial loot: +{credits} credits, +{data} data.", "warning")
+        engine.add_heat(state, 3)
+
+
+def abandon_hack(state: dict):
+    """Clear a finished hack session so a new one can be started."""
+    state["hack"] = None

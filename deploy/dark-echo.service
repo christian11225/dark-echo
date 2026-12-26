@@ -1,0 +1,33 @@
+[Unit]
+Description=Dark Echo — idle hacker RPG
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=darkecho
+Group=darkecho
+WorkingDirectory=/opt/dark-echo
+EnvironmentFile=/etc/dark-echo/dark-echo.env
+ExecStart=/opt/dark-echo/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8096
+Restart=on-failure
+RestartSec=5
+
+# Hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=full
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+LockPersonality=yes
+UMask=0077
+ReadWritePaths=/var/lib/dark-echo
+
+[Install]
+WantedBy=multi-user.target

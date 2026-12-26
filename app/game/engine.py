@@ -1,0 +1,216 @@
+"""
+Dark Echo — idle engine.
+Handles passive resource generation (online + offline), script purchasing,
+research, skill upgrades, heat decay and prestige.
+"""
+
+import time
+from .content import SCRIPTS, ALL_ACTIONS, SKILLS, xp_for_level
+from . import state as st
+
+BASE_OFFLINE_HOURS = 8
+HEAT_DECAY_PER_HOUR = 4.0       # heat lost per hour idle
+HEAT_MAX = 100.0
+
+
+# --- idle generation ---------------------------------------------------------
+
+def script_output(state: dict) -> dict:
+    """Current per-second output of all owned scripts: {'credits': x, 'data': y}."""
+    idle_mult = (1.0 + st.skill_bonus(state, "idle_mult")) * state.get("prestige_mult", 1.0)
+    out = {"credits": 0.0, "data": 0.0}
+    for sid, count in state.get("scripts", {}).items():
+        if count <= 0:
+            continue
+        s = SCRIPTS.get(sid)
+        if not s:
+            continue
+        rate = s["base_rate"] * count * idle_mult
+        if s["resource"] in ("credits", "both"):
+            out["credits"] += rate
+        if s["resource"] in ("data", "both"):
+            out["data"] += rate
+    return out
+
+
+def script_cost(state: dict, script_id: str) -> int:
+    """Cost of the next unit of a script (exponential scaling)."""
+    s = SCRIPTS[script_id]
+    owned = state.get("scripts", {}).get(script_id, 0)
+    cost_mult = max(0.5, 1.0 - st.skill_bonus(state, "cost_mult"))
+    return int(s["base_cost"] * (s["cost_mult"] ** owned) * cost_mult)
+
+
+def tick(state: dict, now: int | None = None) -> dict:
+    """Advance the simulation to `now`. Returns a summary of gains.
+    Call this on every API request so progress is always up to date."""
+    now = now or int(time.time())
+    last = int(state.get("last_tick", now))
+    elapsed = max(0, now - last)
+    if elapsed <= 0:
+        return {"elapsed": 0, "credits": 0.0, "data": 0.0}
+
+    out = script_output(state)
+    # heat slowly decays while time passes
+    hours = elapsed / 3600.0
+    state["heat"] = max(0.0, state.get("heat", 0.0) - HEAT_DECAY_PER_HOUR * hours)
+
+    credits = out["credits"] * elapsed
+    data = out["data"] * elapsed
+    state["credits"] += credits
+    state["data"] += data
+    state["total_earned"] = state.get("total_earned", 0.0) + credits
+    state["last_tick"] = now
+    return {"elapsed": elapsed, "credits": credits, "data": data}
+
+
+def offline_summary(state: dict) -> dict | None:
+    """Compute offline earnings without applying them (for the welcome modal).
+    tick() applies everything; this just reports what tick produced."""
+    return None  # placeholder — tick() return value is used directly
+
+
+def offline_cap_hours(state: dict) -> int:
+    return BASE_OFFLINE_HOURS + int(st.skill_bonus(state, "offline_hours"))
+
+
+def apply_offline_cap(state: dict, elapsed_seconds: int) -> int:
+    """Clamp the elapsed time used for idle gains to the offline cap.
+    Online ticks are short so this only matters after long absences."""
+    cap = offline_cap_hours(state) * 3600
+    return min(elapsed_seconds, cap)
+
+
+# --- market actions ----------------------------------------------------------
+
+def buy_script(state: dict, script_id: str, amount: int = 1) -> dict:
+    if script_id not in SCRIPTS:
+        return {"ok": False, "error": "Unknown script."}
+    s = SCRIPTS[script_id]
+    if state["level"] < s["unlock_level"]:
+        return {"ok": False, "error": f"Requires level {s['unlock_level']}."}
+    amount = max(1, min(int(amount), 100))
+    total = 0
+    for _ in range(amount):
+        total += script_cost(state, script_id)
+    if state["credits"] < total:
+        return {"ok": False, "error": "Not enough credits."}
+    state["credits"] -= total
+    state["scripts"][script_id] = state.get("scripts", {}).get(script_id, 0) + amount
+    st.add_log(state, f"Purchased {amount}x {s['name']} for {total} credits.", "market")
+    return {"ok": True, "spent": total, "owned": state["scripts"][script_id]}
+
+
+def research_action(state: dict, action_id: str) -> dict:
+    if action_id not in ALL_ACTIONS:
+        return {"ok": False, "error": "Unknown action."}
+    a = ALL_ACTIONS[action_id]
+    if action_id in state.get("researched", []) or a.get("research_cost", 0) == 0:
+        return {"ok": False, "error": "Already available."}
+    if state["level"] < a["unlock_level"]:
+        return {"ok": False, "error": f"Requires level {a['unlock_level']}."}
+    cost = a["research_cost"]
+    if state["data"] < cost:
+        return {"ok": False, "error": "Not enough data."}
+    state["data"] -= cost
+    state.setdefault("researched", []).append(action_id)
+    st.add_log(state, f"Researched {a['name']}.", "research")
+    return {"ok": True, "spent": cost}
+
+
+def is_action_unlocked(state: dict, action_id: str) -> bool:
+    a = ALL_ACTIONS.get(action_id)
+    if not a:
+        return False
+    if state["level"] < a.get("unlock_level", 1):
+        return False
+    if a.get("research_cost", 0) == 0:
+        return True
+    return action_id in state.get("researched", [])
+
+
+def upgrade_skill(state: dict, skill_id: str) -> dict:
+    if skill_id not in SKILLS:
+        return {"ok": False, "error": "Unknown skill."}
+    sk = SKILLS[skill_id]
+    rank = st.skill_rank(state, skill_id)
+    if rank >= sk["max_rank"]:
+        return {"ok": False, "error": "Already at max rank."}
+    if state["level"] < sk["unlock_level"]:
+        return {"ok": False, "error": f"Requires level {sk['unlock_level']}."}
+    if state["skill_points"] < 1:
+        return {"ok": False, "error": "No skill points available."}
+    state["skill_points"] -= 1
+    state.setdefault("skills", {})[skill_id] = rank + 1
+    st.add_log(state, f"{sk['name']} raised to rank {rank + 1}.", "skill")
+    return {"ok": True, "rank": rank + 1}
+
+
+# --- heat --------------------------------------------------------------------
+
+def add_heat(state: dict, amount: float):
+    state["heat"] = min(HEAT_MAX, state.get("heat", 0.0) + amount)
+    if state["heat"] >= HEAT_MAX:
+        # Police raid: lose a chunk of credits, heat resets partially
+        lost = state["credits"] * 0.25
+        state["credits"] -= lost
+        state["heat"] = 50.0
+        st.add_log(state,
+                   f"🚔 POLICE RAID! Your heat hit the maximum. "
+                   f"You lost {int(lost)} credits bribing your way out.", "danger")
+
+
+def lay_low(state: dict) -> dict:
+    """Spend credits to reduce heat instantly."""
+    heat = state.get("heat", 0.0)
+    if heat <= 0:
+        return {"ok": False, "error": "You are already invisible."}
+    cost = int(50 * heat)
+    if state["credits"] < cost:
+        return {"ok": False, "error": f"Laying low costs {cost} credits."}
+    state["credits"] -= cost
+    state["heat"] = 0.0
+    st.add_log(state, "You lay low and let your heat die down.", "info")
+    return {"ok": True, "spent": cost}
+
+
+# --- prestige ------------------------------------------------------------------
+
+def prestige_gain(state: dict) -> float:
+    """Multiplier gained by burning this identity now."""
+    level = state["level"]
+    if level < 10:
+        return 0.0
+    return round(0.25 * (level / 10.0) ** 1.5, 3)
+
+
+def can_prestige(state: dict) -> bool:
+    return state["level"] >= 10
+
+
+def do_prestige(state: dict) -> dict:
+    gain = prestige_gain(state)
+    if gain <= 0:
+        return {"ok": False, "error": "Reach level 10 to burn an identity."}
+    keep_rep = state["rep"]
+    keep_cleared = list(state.get("cleared", []))
+    keep_researched = list(state.get("researched", []))
+    mult = state.get("prestige_mult", 1.0) + gain
+    prestiges = state.get("prestiges", 0) + 1
+    total_earned = state.get("total_earned", 0.0)
+    hacks_won = state.get("hacks_won", 0)
+    hacks_lost = state.get("hacks_lost", 0)
+
+    fresh = st.default_state()
+    fresh["rep"] = keep_rep
+    fresh["cleared"] = keep_cleared
+    fresh["researched"] = keep_researched
+    fresh["prestige_mult"] = round(mult, 3)
+    fresh["prestiges"] = prestiges
+    fresh["total_earned"] = total_earned
+    fresh["hacks_won"] = hacks_won
+    fresh["hacks_lost"] = hacks_lost
+    # small starter boost per prestige
+    fresh["credits"] = 100.0 * prestiges
+    st.add_log(fresh, f"Identity burned. Permanent multiplier is now x{mult:.2f}.", "prestige")
+    return {"ok": True, "state": fresh, "gain": gain}

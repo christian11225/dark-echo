@@ -1,0 +1,438 @@
+"""
+Dark Echo — main application.
+FastAPI app serving the game frontend and JSON API.
+
+Accounts are NOT open for registration: the first admin is created from
+environment variables (ADMIN_USERNAME / ADMIN_PASSWORD) on first start, and
+additional accounts can only be created by an admin on the /admin page.
+"""
+
+import os
+import time
+import logging
+from contextlib import asynccontextmanager
+from fastapi import FastAPI, Request, Response, HTTPException, Depends
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from . import database as db
+from . import auth as auth_mod
+from .game import state as st
+from .game import engine, hack
+from .game.content import (SCRIPTS, SKILLS, BRANCHES, ALL_ACTIONS,
+                           available_targets, xp_for_level)
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+log = logging.getLogger("dark-echo")
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+
+COOKIE_NAME = "darkEcho_session"
+COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "1") == "1"
+
+ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+
+
+# --- bootstrap ------------------------------------------------------------------
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    db.init_db()
+    db.purge_expired_sessions()
+    if db.count_users() == 0:
+        if ADMIN_USERNAME and ADMIN_PASSWORD:
+            db.create_user(ADMIN_USERNAME, ADMIN_PASSWORD, is_admin=True)
+            log.info("Created initial admin account '%s' from environment.", ADMIN_USERNAME)
+        else:
+            log.warning("No users and no ADMIN_USERNAME/ADMIN_PASSWORD set! "
+                        "Set both env vars to create the first admin account.")
+    yield
+
+
+app = FastAPI(title="Dark Echo", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+# --- auth dependencies ------------------------------------------------------------
+
+def get_session_token(request: Request) -> str:
+    return request.cookies.get(COOKIE_NAME, "")
+
+
+def current_user(request: Request) -> dict:
+    user = db.get_session_user(get_session_token(request))
+    if not user:
+        raise HTTPException(status_code=401, detail="Not logged in.")
+    return user
+
+
+def admin_user(user: dict = Depends(current_user)) -> dict:
+    if not user.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Admin only.")
+    return user
+
+
+def set_session_cookie(response: Response, token: str):
+    response.set_cookie(COOKIE_NAME, token, max_age=db.SESSION_TTL_SECONDS,
+                        httponly=True, samesite="lax", secure=COOKIE_SECURE,
+                        path="/")
+
+
+# --- state helper -------------------------------------------------------------------
+
+def with_state(user_id: int, fn):
+    """Load state, tick idle engine, run fn(state), save, return fn's result.
+    fn may return (result_dict, response_extra_dict)."""
+    state = db.load_game_state(user_id)
+    if state is None:
+        state = st.default_state()
+    else:
+        state = st.migrate(state)
+    # idle progress (online tick; offline cap applied to long absences)
+    now = int(time.time())
+    last = int(state.get("last_tick", now))
+    elapsed = now - last
+    if elapsed > engine.offline_cap_hours(state) * 3600:
+        # clamp long absences to the offline cap
+        state["last_tick"] = now - engine.offline_cap_hours(state) * 3600
+    gains = engine.tick(state, now)
+
+    result = fn(state)
+    db.save_game_state(user_id, state)
+    if isinstance(result, tuple):
+        payload, extra = result
+    else:
+        payload, extra = result, {}
+    payload.setdefault("gains", gains)
+    payload.update(extra)
+    return payload
+
+
+def public_state(state: dict, user: dict) -> dict:
+    """Serialize the full game state for the frontend."""
+    out = st_script_output = engine.script_output(state)
+    xp_need = xp_for_level(state["level"])
+    return {
+        "user": {"username": user["username"], "is_admin": bool(user["is_admin"])},
+        "resources": {
+            "credits": int(state["credits"]),
+            "data": int(state["data"]),
+            "xp": state["xp"],
+            "xp_need": xp_need,
+            "level": state["level"],
+            "rep": state["rep"],
+            "heat": round(state.get("heat", 0.0), 1),
+        },
+        "rates": {"credits": round(out["credits"], 2), "data": round(out["data"], 2)},
+        "skill_points": state["skill_points"],
+        "skills": state.get("skills", {}),
+        "researched": state.get("researched", []),
+        "cleared": state.get("cleared", []),
+        "prestiges": state.get("prestiges", 0),
+        "prestige_mult": state.get("prestige_mult", 1.0),
+        "prestige_gain": engine.prestige_gain(state),
+        "can_prestige": engine.can_prestige(state),
+        "scripts": state.get("scripts", {}),
+        "stats": {
+            "total_earned": int(state.get("total_earned", 0.0)),
+            "hacks_won": state.get("hacks_won", 0),
+            "hacks_lost": state.get("hacks_lost", 0),
+        },
+        "log": state.get("log", [])[:20],
+        "hack": hack.get_hack_view(state),
+        "offline_cap_hours": engine.offline_cap_hours(state),
+        "turnstile_enabled": auth_mod.TURNSTILE_ENABLED,
+    }
+
+
+# --- public pages -------------------------------------------------------------------
+
+@app.get("/")
+def root(request: Request):
+    user = db.get_session_user(get_session_token(request))
+    if user:
+        return RedirectResponse("/game")
+    return RedirectResponse("/login")
+
+
+@app.get("/login")
+def login_page(request: Request):
+    user = db.get_session_user(get_session_token(request))
+    if user:
+        return RedirectResponse("/game")
+    return FileResponse(os.path.join(STATIC_DIR, "login.html"))
+
+
+@app.get("/game")
+def game_page(user: dict = Depends(current_user)):
+    return FileResponse(os.path.join(STATIC_DIR, "index.html"))
+
+
+@app.get("/admin")
+def admin_page(user: dict = Depends(admin_user)):
+    return FileResponse(os.path.join(STATIC_DIR, "admin.html"))
+
+
+# --- auth API ---------------------------------------------------------------------
+
+@app.get("/api/config")
+def api_config():
+    """Public runtime config for the login page (safe to expose)."""
+    return {
+        "turnstile_enabled": auth_mod.TURNSTILE_ENABLED,
+        "turnstile_sitekey": auth_mod.TURNSTILE_SITEKEY if auth_mod.TURNSTILE_ENABLED else "",
+    }
+
+
+class LoginBody(BaseModel):
+    username: str
+    password: str
+    turnstile_token: str = ""
+
+
+@app.post("/api/login")
+def api_login(body: LoginBody, request: Request, response: Response):
+    client_ip = request.client.host if request.client else ""
+    if not auth_mod.verify_turnstile(body.turnstile_token, client_ip):
+        raise HTTPException(status_code=400, detail="Turnstile verification failed.")
+    user = db.get_user_by_username(body.username.strip())
+    if not user or not db.verify_password(body.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid username or password.")
+    token = db.create_session(user["id"])
+    set_session_cookie(response, token)
+    return {"ok": True, "username": user["username"], "is_admin": bool(user["is_admin"])}
+
+
+@app.post("/api/logout")
+def api_logout(request: Request, response: Response):
+    db.delete_session(get_session_token(request))
+    response.delete_cookie(COOKIE_NAME, path="/")
+    return {"ok": True}
+
+
+@app.get("/api/me")
+def api_me(user: dict = Depends(current_user)):
+    return {"username": user["username"], "is_admin": bool(user["is_admin"])}
+
+
+# --- game API ------------------------------------------------------------------------
+
+@app.get("/api/state")
+def api_state(user: dict = Depends(current_user)):
+    return with_state(user["id"], lambda s: public_state(s, user))
+
+
+@app.get("/api/content")
+def api_content(user: dict = Depends(current_user)):
+    """Static content + per-player unlock status, for building the UI."""
+    state = db.load_game_state(user["id"]) or st.default_state()
+    return {
+        "scripts": {sid: {**s, "cost": engine.script_cost(state, sid),
+                          "owned": state.get("scripts", {}).get(sid, 0),
+                          "unlocked": state["level"] >= s["unlock_level"]}
+                    for sid, s in SCRIPTS.items()},
+        "skills": {sid: {**sk, "rank": st.skill_rank(state, sid),
+                         "unlocked": state["level"] >= sk["unlock_level"]}
+                   for sid, sk in SKILLS.items()},
+        "branches": BRANCHES,
+        "actions": {aid: {**a, "unlocked": engine.is_action_unlocked(state, aid)}
+                    for aid, a in ALL_ACTIONS.items()},
+    }
+
+
+class BuyBody(BaseModel):
+    script_id: str
+    amount: int = 1
+
+
+@app.post("/api/script/buy")
+def api_buy_script(body: BuyBody, user: dict = Depends(current_user)):
+    def fn(s):
+        result = engine.buy_script(s, body.script_id, body.amount)
+        return result, {"state": public_state(s, user)}
+    return with_state(user["id"], fn)
+
+
+class ResearchBody(BaseModel):
+    action_id: str
+
+
+@app.post("/api/research")
+def api_research(body: ResearchBody, user: dict = Depends(current_user)):
+    def fn(s):
+        result = engine.research_action(s, body.action_id)
+        return result, {"state": public_state(s, user)}
+    return with_state(user["id"], fn)
+
+
+class SkillBody(BaseModel):
+    skill_id: str
+
+
+@app.post("/api/skill/upgrade")
+def api_skill(body: SkillBody, user: dict = Depends(current_user)):
+    def fn(s):
+        result = engine.upgrade_skill(s, body.skill_id)
+        return result, {"state": public_state(s, user)}
+    return with_state(user["id"], fn)
+
+
+@app.post("/api/laylow")
+def api_laylow(user: dict = Depends(current_user)):
+    def fn(s):
+        result = engine.lay_low(s)
+        return result, {"state": public_state(s, user)}
+    return with_state(user["id"], fn)
+
+
+@app.post("/api/prestige")
+def api_prestige(user: dict = Depends(current_user)):
+    # do_prestige replaces the whole state, so handle it outside with_state.
+    state = db.load_game_state(user["id"]) or st.default_state()
+    state = st.migrate(state)
+    engine.tick(state)
+    result = engine.do_prestige(state)
+    if not result.get("ok"):
+        return result
+    db.save_game_state(user["id"], result["state"])
+    return {"ok": True, "gain": result["gain"], "state": public_state(result["state"], user)}
+
+
+@app.get("/api/targets")
+def api_targets(user: dict = Depends(current_user)):
+    state = db.load_game_state(user["id"]) or st.default_state()
+    state = st.migrate(state)
+    targets = available_targets(state["level"], state["rep"], state.get("cleared", []))
+    return {"targets": targets, "cleared": state.get("cleared", [])}
+
+
+# --- hack API ---------------------------------------------------------------------
+
+class HackStartBody(BaseModel):
+    target_id: str
+
+
+@app.post("/api/hack/start")
+def api_hack_start(body: HackStartBody, user: dict = Depends(current_user)):
+    def fn(s):
+        result = hack.start_hack(s, body.target_id)
+        return result, {"state": public_state(s, user)}
+    return with_state(user["id"], fn)
+
+
+@app.get("/api/hack")
+def api_hack_view(user: dict = Depends(current_user)):
+    def fn(s):
+        return {"hack": hack.get_hack_view(s)}
+    return with_state(user["id"], fn)
+
+
+class HackActionBody(BaseModel):
+    action_id: str
+
+
+@app.post("/api/hack/action")
+def api_hack_action(body: HackActionBody, user: dict = Depends(current_user)):
+    def fn(s):
+        result = hack.perform_action(s, body.action_id)
+        return result, {"state": public_state(s, user)}
+    return with_state(user["id"], fn)
+
+
+@app.post("/api/hack/endturn")
+def api_hack_endturn(user: dict = Depends(current_user)):
+    def fn(s):
+        result = hack.end_turn(s)
+        return result, {"state": public_state(s, user)}
+    return with_state(user["id"], fn)
+
+
+@app.post("/api/hack/abandon")
+def api_hack_abandon(user: dict = Depends(current_user)):
+    def fn(s):
+        hack.abandon_hack(s)
+        return {"ok": True}, {"state": public_state(s, user)}
+    return with_state(user["id"], fn)
+
+
+# --- admin API ---------------------------------------------------------------------
+
+@app.get("/api/admin/users")
+def api_admin_users(user: dict = Depends(admin_user)):
+    users = db.list_users()
+    for u in users:
+        gs = db.load_game_state(u["id"])
+        u["level"] = gs.get("level", 1) if gs else 1
+        u["credits"] = int(gs.get("credits", 0)) if gs else 0
+    return {"users": users}
+
+
+class CreateUserBody(BaseModel):
+    username: str
+    password: str
+    is_admin: bool = False
+
+
+@app.post("/api/admin/users")
+def api_admin_create_user(body: CreateUserBody, user: dict = Depends(admin_user)):
+    username = body.username.strip()
+    if len(username) < 3:
+        raise HTTPException(status_code=400, detail="Username must be at least 3 characters.")
+    if len(body.password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters.")
+    if db.get_user_by_username(username):
+        raise HTTPException(status_code=409, detail="Username already exists.")
+    new_user = db.create_user(username, body.password, body.is_admin)
+    log.info("Admin %s created user %s (admin=%s)", user["username"], username, body.is_admin)
+    return {"ok": True, "user": new_user}
+
+
+@app.delete("/api/admin/users/{user_id}")
+def api_admin_delete_user(user_id: int, user: dict = Depends(admin_user)):
+    if user_id == user["id"]:
+        raise HTTPException(status_code=400, detail="You cannot delete your own account.")
+    if not db.get_user_by_id(user_id):
+        raise HTTPException(status_code=404, detail="User not found.")
+    db.delete_user(user_id)
+    log.info("Admin %s deleted user id %d", user["username"], user_id)
+    return {"ok": True}
+
+
+class PasswordBody(BaseModel):
+    password: str
+
+
+@app.post("/api/admin/users/{user_id}/password")
+def api_admin_set_password(user_id: int, body: PasswordBody, user: dict = Depends(admin_user)):
+    if len(body.password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters.")
+    if not db.get_user_by_id(user_id):
+        raise HTTPException(status_code=404, detail="User not found.")
+    db.update_password(user_id, body.password)
+    return {"ok": True}
+
+
+class AdminFlagBody(BaseModel):
+    is_admin: bool
+
+
+@app.post("/api/admin/users/{user_id}/admin")
+def api_admin_set_admin(user_id: int, body: AdminFlagBody, user: dict = Depends(admin_user)):
+    if user_id == user["id"] and not body.is_admin:
+        raise HTTPException(status_code=400, detail="You cannot remove your own admin rights.")
+    if not db.get_user_by_id(user_id):
+        raise HTTPException(status_code=404, detail="User not found.")
+    db.set_admin(user_id, body.is_admin)
+    return {"ok": True}
+
+
+@app.get("/api/admin/stats")
+def api_admin_stats(user: dict = Depends(admin_user)):
+    users = db.list_users()
+    total = len(users)
+    admins = sum(1 for u in users if u["is_admin"])
+    return {"total_users": total, "admins": admins,
+            "turnstile_enabled": auth_mod.TURNSTILE_ENABLED}

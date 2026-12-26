@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Dark Echo</title>
+<link rel="stylesheet" href="/static/css/style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌒</text></svg>">
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="logo">DARK ECHO<span class="cursor">▌</span></div>
+    <div class="who">
+      <span id="whoami"></span>
+      <a href="/admin" id="admin-link" class="hidden" style="font-size:0.75rem">[admin]</a>
+      <a href="#" id="logout-btn" style="font-size:0.75rem">[logout]</a>
+    </div>
+  </header>
+
+  <!-- resource bar -->
+  <div class="resbar" id="resbar">
+    <div class="res"><div class="label">Credits</div><div class="value" id="res-credits">0</div><div class="sub" id="rate-credits"></div></div>
+    <div class="res"><div class="label">Data</div><div class="value" id="res-data">0</div><div class="sub" id="rate-data"></div></div>
+    <div class="res xp"><div class="label">Level <span id="res-level">1</span></div><div class="value" id="res-xp">0</div>
+      <div class="xpbar"><div id="xpbar-fill" style="width:0%"></div></div></div>
+    <div class="res"><div class="label">Reputation</div><div class="value" id="res-rep">0</div><div class="sub" id="res-prestige"></div></div>
+    <div class="res heat" id="res-heat-box"><div class="label">Heat</div><div class="value" id="res-heat">0%</div><div class="sub" id="res-heat-sub"></div></div>
+    <div class="res"><div class="label">Skill Points</div><div class="value" id="res-sp">0</div><div class="sub" id="res-sp-sub"></div></div>
+  </div>
+
+  <!-- tabs -->
+  <nav class="tabs" id="tabs">
+    <button data-tab="dashboard" class="active">Dashboard</button>
+    <button data-tab="targets">Targets</button>
+    <button data-tab="hack" id="tabbtn-hack" class="hidden">Hack<span class="tab-badge hidden" id="hack-badge">●</span></button>
+    <button data-tab="scripts">Scripts</button>
+    <button data-tab="skills">Skills</button>
+    <button data-tab="prestige">Identity</button>
+  </nav>
+
+  <!-- DASHBOARD -->
+  <section id="tab-dashboard" class="tab-page">
+    <div class="panel">
+      <h2>// SYSTEM STATUS</h2>
+      <div id="dashboard-status" class="small"></div>
+    </div>
+    <div class="panel">
+      <h2>// EVENT LOG</h2>
+      <div class="event-log" id="event-log"></div>
+    </div>
+  </section>
+
+  <!-- TARGETS -->
+  <section id="tab-targets" class="tab-page hidden">
+    <div class="panel">
+      <h2>// AVAILABLE TARGETS <span class="dim">— choose your mark</span></h2>
+      <div id="targets-list"></div>
+    </div>
+  </section>
+
+  <!-- HACK -->
+  <section id="tab-hack" class="tab-page hidden">
+    <div class="panel" id="hack-panel">
+      <div id="hack-content"></div>
+    </div>
+  </section>
+
+  <!-- SCRIPTS (idle market) -->
+  <section id="tab-scripts" class="tab-page hidden">
+    <div class="panel">
+      <h2>// SCRIPT MARKET <span class="dim">— passive income, even offline</span></h2>
+      <p class="dim small mb">Scripts run 24/7 and earn while you're away (up to <span id="offline-cap">8</span>h offline).</p>
+      <div id="scripts-list"></div>
+    </div>
+  </section>
+
+  <!-- SKILLS -->
+  <section id="tab-skills" class="tab-page hidden">
+    <div class="panel">
+      <h2>// SKILL TREE <span class="dim">— <span id="skills-sp"></span> points available</span></h2>
+      <div id="skills-list"></div>
+    </div>
+    <div class="panel">
+      <h2>// RESEARCH <span class="dim">— unlock exploits & stealth with data</span></h2>
+      <div id="research-list"></div>
+    </div>
+  </section>
+
+  <!-- IDENTITY / PRESTIGE -->
+  <section id="tab-prestige" class="tab-page hidden">
+    <div class="panel">
+      <h2>// IDENTITY</h2>
+      <div id="prestige-content"></div>
+    </div>
+    <div class="panel">
+      <h2>// DAMAGE CONTROL</h2>
+      <p class="dim small mb">Heat attracts attention. At 100% the police raid you and you lose 25% of your credits.</p>
+      <button class="btn" id="laylow-btn">Lay Low (reduce heat)</button>
+      <span class="dim small" id="laylow-cost"></span>
+    </div>
+    <div class="panel">
+      <h2>// STATISTICS</h2>
+      <div id="stats-content" class="small"></div>
+    </div>
+  </section>
+</div>
+
+<!-- welcome-back / offline gains modal -->
+<div class="modal-backdrop hidden" id="modal-backdrop">
+  <div class="modal" id="modal-content"></div>
+</div>
+
+<div class="toast hidden" id="toast"></div>
+
+<script src="/static/js/game.js"></script>
+</body>
+</html>
