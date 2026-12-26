@@ -108,7 +108,7 @@ UTILITY = {
     },
     "deepscan": {
         "name": "Deep Scan",
-        "desc": "Analyse the target: reveals exact loot and trace rate.",
+        "desc": "Analyse the target: reveals trace rate & loot, and grants +15% crit & -15% countermeasure trace for this hack.",
         "ap": 1, "cooldown": 1, "unlock_level": 5, "kind": "utility",
         "effect": "reveal_details",
     },
@@ -221,6 +221,12 @@ SKILLS = {
         "per_rank": 0.10, "effect": "ghost_loot",
         "unlock_level": 9,
     },
+    "gh_luck": {
+        "name": "Data Sleuth", "branch": "ghost", "max_rank": 5,
+        "desc": "+50% luck per rank (higher drop chance & rarer loot).",
+        "per_rank": 0.5, "effect": "luck",
+        "unlock_level": 6,
+    },
     # --- Architect: idle / economy ---
     "ar_rate": {
         "name": "Optimisation", "branch": "architect", "max_rank": 10,
@@ -296,7 +302,7 @@ TARGETS = [
         "desc": "A government archive. Air-gapped, but not air-tight.",
         "firewall": 1600, "trace_rate": 10, "turn_limit": 16,
         "loot": {"credits": 4000, "data": 800, "xp": 600, "rep": 15},
-        "weaknesses": {"zeroday": 3.0, "spoof": 0.0},
+        "weaknesses": {"zeroday": 3.0, "brute": 0.5},
         "req_level": 12, "req_rep": 25,
     },
     {
@@ -340,8 +346,8 @@ def generate_endgame_target(index: int) -> dict:
     firewall = int(12000 * scale)
     loot_mult = 1.32 ** index
     all_exploits = [e for e in EXPLOITS if EXPLOITS[e]["kind"] == "exploit"]
-    weaknesses = {rng.choice(all_exploits): round(rng.uniform(1.8, 3.2), 1)
-                  for _ in range(2)}
+    chosen = rng.sample(all_exploits, min(2, len(all_exploits)))
+    weaknesses = {e: round(rng.uniform(1.8, 3.2), 1) for e in chosen}
     return {
         "id": f"end{index}", "name": name, "tier": 4,
         "desc": "An unknown, heavily fortified system. Only echoes remain.",

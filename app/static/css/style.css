@@ -202,11 +202,17 @@ label { display: block; font-size: 0.75rem; color: var(--text-dim); margin: 12px
 /* ---------- log ---------- */
 .event-log { font-size: 0.75rem; max-height: 240px; overflow-y: auto; }
 .event-log div { padding: 3px 0; border-bottom: 1px solid var(--bg-panel2); color: var(--text-dim); }
-.event-log .success { color: var(--green); }
+.event-log .success, .event-log .good { color: var(--green); }
 .event-log .danger { color: var(--red); }
 .event-log .level { color: var(--blue); }
 .event-log .prestige { color: var(--amber); }
+.event-log .market { color: #9ad8a6; }
+.event-log .research, .event-log .skill { color: #8ac4ff; }
+.event-log .hack { color: #d8a6a6; }
 .event-log .time { color: #3a5a3a; margin-right: 6px; }
+
+/* leaderboard: highlight the current player */
+.me-row { background: rgba(51, 255, 102, 0.08); }
 
 /* ---------- skill tree ---------- */
 .branch { margin-bottom: 18px; }

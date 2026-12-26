@@ -229,6 +229,7 @@ function render() {
   if (G.currentTab === "skills") renderSkills();
   if (G.currentTab === "loot") renderLoot();
   if (G.currentTab === "prestige") renderPrestige();
+  if (G.currentTab === "ranks") renderRanks();
 
   // loot tab badge: show inventory count
   const invCount = (s.inventory || []).length;
@@ -889,6 +890,29 @@ async function layLow() {
   }
 }
 
+// ---------- leaderboard / ranks ---------------------------------------------------------
+
+async function renderRanks() {
+  const tbody = $("ranks-tbody");
+  if (!tbody) return;
+  let data;
+  try { data = await api("/api/leaderboard"); } catch (e) { return; }
+  const ops = data.operators || [];
+  tbody.innerHTML = ops.map((o, idx) => `
+    <tr class="${o.is_me ? "me-row" : ""}">
+      <td data-label="#">${idx + 1}</td>
+      <td data-label="Operator">
+        <span class="${o.is_me ? "green" : ""}">${esc(o.username)}</span>
+        ${o.title ? `<span class="player-title">«${esc(o.title)}»</span>` : ""}
+      </td>
+      <td data-label="Level">${o.level}</td>
+      <td data-label="Prestige">${o.prestiges > 0 ? `<span class="amber">${o.prestiges} (x${o.prestige_mult})</span>` : '<span class="dim">0</span>'}</td>
+      <td data-label="Cleared">${o.cleared}</td>
+      <td data-label="Hacks Won">${o.hacks_won}</td>
+      <td data-label="Rep">${fmt(o.rep)}</td>
+    </tr>`).join("") || '<tr><td colspan="7" class="dim">No operators yet.</td></tr>';
+}
+
 // ---------- tabs ---------------------------------------------------------------------------
 
 function switchTab(name) {
@@ -903,6 +927,7 @@ function switchTab(name) {
   if (name === "skills") renderSkills();
   if (name === "loot") renderLoot();
   if (name === "prestige") renderPrestige();
+  if (name === "ranks") renderRanks();
   maybeShowHint(name);
 }
 

@@ -52,8 +52,8 @@ ITEMS = {
     },
     "lucky_socks": {
         "name": "Lucky Socks", "rarity": "uncommon", "kind": "gear", "icon": "🧦",
-        "desc": "+3% loot from all hacks. Don't ask.",
-        "effect": {"loot_mult": 0.03},
+        "desc": "+3% loot from all hacks, +50% luck. Don't ask.",
+        "effect": {"loot_mult": 0.03, "luck": 0.5},
     },
     "coffee_iv": {
         "name": "Coffee IV Drip", "rarity": "uncommon", "kind": "gear", "icon": "☕",
@@ -167,23 +167,28 @@ def roll_rarity(tier: int, luck: float, rng: random.Random) -> str | None:
     return "common"
 
 
-def roll_item(tier: int, luck: float, rng: random.Random) -> dict | None:
+def roll_item(tier: int, luck: float, rng: random.Random,
+              exclude_titles: set[str] | None = None) -> dict | None:
     """Roll a concrete item drop for a hack win. Returns item instance or None."""
     rarity = roll_rarity(tier, luck, rng)
     if rarity is None:
         return None
+    exclude_titles = exclude_titles or set()
+
+    def _allowed(iid: str, it: dict, r: str) -> bool:
+        if it["rarity"] != r or ITEM_MIN_TIER.get(iid, 0) > tier:
+            return False
+        # don't drop a title the player already owns
+        if it["kind"] == "title" and it.get("effect", {}).get("title") in exclude_titles:
+            return False
+        return True
+
     # candidate items of this rarity that are allowed at this tier
-    candidates = [
-        iid for iid, it in ITEMS.items()
-        if it["rarity"] == rarity and ITEM_MIN_TIER.get(iid, 0) <= tier
-    ]
+    candidates = [iid for iid, it in ITEMS.items() if _allowed(iid, it, rarity)]
     if not candidates:
         # fall back to a lower rarity that has candidates
         for r in reversed(RARITY_ORDER):
-            candidates = [
-                iid for iid, it in ITEMS.items()
-                if it["rarity"] == r and ITEM_MIN_TIER.get(iid, 0) <= tier
-            ]
+            candidates = [iid for iid, it in ITEMS.items() if _allowed(iid, it, r)]
             if candidates:
                 rarity = r
                 break

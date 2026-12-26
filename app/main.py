@@ -10,6 +10,8 @@ additional accounts can only be created by an admin on the /admin page.
 import os
 import time
 import logging
+import threading
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response, HTTPException, Depends
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
@@ -81,38 +83,77 @@ def set_session_cookie(response: Response, token: str):
                         path="/")
 
 
+# --- login rate limiting & client IP ------------------------------------------------
+
+LOGIN_RATE_LIMIT = 10
+LOGIN_RATE_WINDOW = 300  # 5 minutes
+_login_attempts_lock = threading.Lock()
+_login_attempts: dict[str, deque[float]] = defaultdict(deque)
+
+
+def get_client_ip(request: Request) -> str:
+    cf_ip = request.headers.get("cf-connecting-ip", "").strip()
+    if cf_ip:
+        return cf_ip
+    xff = request.headers.get("x-forwarded-for", "").strip()
+    if xff:
+        return xff.split(",")[0].strip()
+    return request.client.host if request.client else ""
+
+
+def _check_login_rate_limit(ip: str):
+    now = time.monotonic()
+    with _login_attempts_lock:
+        q = _login_attempts[ip]
+        while q and now - q[0] > LOGIN_RATE_WINDOW:
+            q.popleft()
+        if len(q) >= LOGIN_RATE_LIMIT:
+            raise HTTPException(
+                status_code=429,
+                detail="Too many login attempts. Please wait a few minutes.",
+            )
+        q.append(now)
+
+
+def _clear_login_rate_limit(ip: str):
+    with _login_attempts_lock:
+        _login_attempts.pop(ip, None)
+
+
 # --- state helper -------------------------------------------------------------------
 
 def with_state(user_id: int, fn):
     """Load state, tick idle engine, run fn(state), save, return fn's result.
+    Serialised per user with a lock to avoid lost updates on concurrent requests.
     fn may return (result_dict, response_extra_dict)."""
-    state = db.load_game_state(user_id)
-    if state is None:
-        state = st.default_state()
-    else:
-        state = st.migrate(state)
-    # idle progress (online tick; offline cap applied to long absences)
-    now = int(time.time())
-    last = int(state.get("last_tick", now))
-    elapsed = now - last
-    if elapsed > engine.offline_cap_hours(state) * 3600:
-        # clamp long absences to the offline cap
-        state["last_tick"] = now - engine.offline_cap_hours(state) * 3600
-    gains = engine.tick(state, now)
+    with db.get_user_lock(user_id):
+        state = db.load_game_state(user_id)
+        if state is None:
+            state = st.default_state()
+        else:
+            state = st.migrate(state)
+        # idle progress (online tick; offline cap applied to long absences)
+        now = int(time.time())
+        last = int(state.get("last_tick", now))
+        elapsed = now - last
+        if elapsed > engine.offline_cap_hours(state) * 3600:
+            # clamp long absences to the offline cap
+            state["last_tick"] = now - engine.offline_cap_hours(state) * 3600
+        gains = engine.tick(state, now)
 
-    result = fn(state)
-    # achievements can unlock from any state change
-    new_achievements = ach_mod.check_achievements(state)
-    db.save_game_state(user_id, state)
-    if isinstance(result, tuple):
-        payload, extra = result
-    else:
-        payload, extra = result, {}
-    payload.setdefault("gains", gains)
-    if new_achievements:
-        payload["achievements_unlocked"] = new_achievements
-    payload.update(extra)
-    return payload
+        result = fn(state)
+        # achievements can unlock from any state change
+        new_achievements = ach_mod.check_achievements(state)
+        db.save_game_state(user_id, state)
+        if isinstance(result, tuple):
+            payload, extra = result
+        else:
+            payload, extra = result, {}
+        payload.setdefault("gains", gains)
+        if new_achievements:
+            payload["achievements_unlocked"] = new_achievements
+        payload.update(extra)
+        return payload
 
 
 def public_state(state: dict, user: dict) -> dict:
@@ -204,12 +245,14 @@ class LoginBody(BaseModel):
 
 @app.post("/api/login")
 def api_login(body: LoginBody, request: Request, response: Response):
-    client_ip = request.client.host if request.client else ""
+    client_ip = get_client_ip(request)
+    _check_login_rate_limit(client_ip)
     if not auth_mod.verify_turnstile(body.turnstile_token, client_ip):
         raise HTTPException(status_code=400, detail="Turnstile verification failed.")
     user = db.get_user_by_username(body.username.strip())
     if not user or not db.verify_password(body.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid username or password.")
+    _clear_login_rate_limit(client_ip)
     token = db.create_session(user["id"])
     set_session_cookie(response, token)
     return {"ok": True, "username": user["username"], "is_admin": bool(user["is_admin"])}
@@ -452,6 +495,30 @@ def api_set_title(body: TitleBody, user: dict = Depends(current_user)):
         result = loot_mod.set_title(s, body.title)
         return result, {"state": public_state(s, user)}
     return with_state(user["id"], fn)
+
+
+# --- leaderboard API -------------------------------------------------------------
+
+@app.get("/api/leaderboard")
+def api_leaderboard(user: dict = Depends(current_user)):
+    """Operator rankings across all accounts."""
+    rows = []
+    for u in db.list_users():
+        gs = db.load_game_state(u["id"])
+        gs = st.migrate(gs) if gs else st.default_state()
+        rows.append({
+            "username": u["username"],
+            "title": gs.get("active_title"),
+            "level": gs.get("level", 1),
+            "prestiges": gs.get("prestiges", 0),
+            "prestige_mult": gs.get("prestige_mult", 1.0),
+            "rep": gs.get("rep", 0),
+            "hacks_won": gs.get("hacks_won", 0),
+            "cleared": len(gs.get("cleared", [])),
+            "is_me": u["id"] == user["id"],
+        })
+    rows.sort(key=lambda r: (r["prestiges"], r["level"], r["cleared"], r["rep"]), reverse=True)
+    return {"operators": rows}
 
 
 # --- achievements API -------------------------------------------------------------

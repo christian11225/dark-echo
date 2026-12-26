@@ -128,10 +128,14 @@ def tick(state: dict, now: int | None = None) -> dict:
     state["total_earned"] = state.get("total_earned", 0.0) + credits
     state["last_tick"] = now
 
-    # random idle event (only for meaningful elapsed time)
+    # random idle event (accumulate across short online polls so events actually fire)
     event = None
-    if elapsed >= 30:
-        event = roll_random_event(state, elapsed, random)
+    accum = int(state.get("event_accum", 0)) + elapsed
+    if accum >= 30:
+        event = roll_random_event(state, accum, random)
+        state["event_accum"] = 0
+    else:
+        state["event_accum"] = accum
 
     return {"elapsed": elapsed, "credits": credits, "data": data, "event": event}
 
@@ -294,6 +298,12 @@ def do_prestige(state: dict) -> dict:
     keep_rep = state["rep"]
     keep_cleared = list(state.get("cleared", []))
     keep_researched = list(state.get("researched", []))
+    keep_inventory = [dict(i) for i in state.get("inventory", [])]
+    keep_title = state.get("active_title")
+    keep_achievements = list(state.get("achievements", []))
+    keep_hints = list(state.get("seen_hints", []))
+    keep_flags = dict(state.get("flags", {}))
+    keep_created = state.get("created_at", int(time.time()))
     mult = state.get("prestige_mult", 1.0) + gain
     prestiges = state.get("prestiges", 0) + 1
     total_earned = state.get("total_earned", 0.0)
@@ -301,9 +311,15 @@ def do_prestige(state: dict) -> dict:
     hacks_lost = state.get("hacks_lost", 0)
 
     fresh = st.default_state()
+    fresh["created_at"] = keep_created
     fresh["rep"] = keep_rep
     fresh["cleared"] = keep_cleared
     fresh["researched"] = keep_researched
+    fresh["inventory"] = keep_inventory
+    fresh["active_title"] = keep_title
+    fresh["achievements"] = keep_achievements
+    fresh["seen_hints"] = keep_hints
+    fresh["flags"] = keep_flags
     fresh["prestige_mult"] = round(mult, 3)
     fresh["prestiges"] = prestiges
     fresh["total_earned"] = total_earned

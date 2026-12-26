@@ -16,15 +16,29 @@ SESSION_TTL_SECONDS = 60 * 60 * 24 * 30   # 30 days
 PBKDF2_ITERATIONS = 210_000
 
 _local = threading.local()
+_locks_guard = threading.Lock()
+_user_locks: dict[int, threading.Lock] = {}
+
+
+def get_user_lock(user_id: int) -> threading.Lock:
+    """Per-user lock to serialise state read-modify-write cycles."""
+    with _locks_guard:
+        lock = _user_locks.get(user_id)
+        if lock is None:
+            lock = threading.Lock()
+            _user_locks[user_id] = lock
+        return lock
 
 
 def _connect() -> sqlite3.Connection:
     conn = getattr(_local, "conn", None)
     if conn is None:
         os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
-        conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+        conn = sqlite3.connect(DB_PATH, timeout=10.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("PRAGMA foreign_keys=ON")
         _local.conn = conn
     return conn
 

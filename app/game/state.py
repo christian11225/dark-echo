@@ -15,6 +15,7 @@ def default_state() -> dict:
         "version": STATE_VERSION,
         "created_at": int(time.time()),
         "last_tick": int(time.time()),
+        "event_accum": 0,        # accumulates elapsed time for random events
         # --- resources ---
         "credits": 0.0,
         "data": 0.0,

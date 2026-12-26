@@ -38,6 +38,7 @@
     <button data-tab="skills">Skills</button>
     <button data-tab="loot">Loot<span class="tab-badge hidden" id="loot-badge"></span></button>
     <button data-tab="prestige">Identity</button>
+    <button data-tab="ranks">Ranks</button>
   </nav>
 
   <!-- DASHBOARD -->
@@ -137,6 +138,21 @@
     <div class="panel">
       <h2>// STATISTICS</h2>
       <div id="stats-content" class="small"></div>
+    </div>
+  </section>
+
+  <!-- LEADERBOARD / RANKS -->
+  <section id="tab-ranks" class="tab-page hidden">
+    <div class="panel">
+      <h2>// OPERATOR LEADERBOARD <span class="dim">— ranked by prestige, level &amp; clears</span></h2>
+      <div style="overflow-x:auto">
+        <table class="admin">
+          <thead>
+            <tr><th>#</th><th>Operator</th><th>Level</th><th>Prestige</th><th>Cleared</th><th>Hacks Won</th><th>Rep</th></tr>
+          </thead>
+          <tbody id="ranks-tbody"></tbody>
+        </table>
+      </div>
     </div>
   </section>
 </div>
