@@ -142,18 +142,17 @@ function render() {
   if (G.currentTab === "scripts") renderScripts();
   if (G.currentTab === "skills") renderSkills();
   if (G.currentTab === "prestige") renderPrestige();
-
-  // auto-switch to an active hack
-  if (hackActive && G.currentTab !== "hack" && G.firstLoad === false && G.autoSwitchHack) {
-    G.autoSwitchHack = false;
-    switchTab("hack");
-  }
 }
 
 function renderDashboard() {
   const s = G.state;
   const r = s.resources;
   const totalScripts = Object.values(s.scripts || {}).reduce((a, b) => a + b, 0);
+
+  // onboarding for brand-new operators
+  const isNew = r.level === 1 && s.stats.hacks_won === 0 && totalScripts === 0;
+  $("onboarding-panel").classList.toggle("hidden", !isNew);
+
   $("dashboard-status").innerHTML = `
     Operator <span class="green">${esc(s.user.username)}</span> ·
     Level <span class="blue">${r.level}</span> ·
@@ -211,7 +210,6 @@ async function renderTargets() {
 
 async function startHack(targetId) {
   try {
-    G.autoSwitchHack = true;
     await api("/api/hack/start", "POST", { target_id: targetId });
     await refreshState();
     switchTab("hack");
@@ -257,6 +255,27 @@ function renderHack() {
   const apDots = Array.from({ length: h.ap_max }, (_, i) =>
     `<div class="ap-dot ${i < h.ap ? "full" : "empty"}"></div>`).join("");
 
+  // end-of-hack result block
+  let resultHtml = "";
+  if (h.status !== "active") {
+    const loot = h.loot_earned || {};
+    const lootLines = [];
+    if (loot.credits) lootLines.push(`<span class="${loot.credits >= 0 ? "green" : "red"}">${loot.credits >= 0 ? "+" : ""}${fmt(loot.credits)} credits</span>`);
+    if (loot.data) lootLines.push(`<span class="blue">+${fmt(loot.data)} data</span>`);
+    if (loot.xp) lootLines.push(`<span class="blue">+${fmt(loot.xp)} XP</span>`);
+    if (loot.rep) lootLines.push(`<span class="amber">+${fmt(loot.rep)} rep</span>`);
+    const title = h.status === "won" ? "🔓 ACCESS GRANTED"
+      : h.status === "lost" ? "🚨 BUSTED" : "⚡ DISCONNECTED";
+    const cls = h.status === "won" ? "green" : h.status === "lost" ? "red" : "amber";
+    resultHtml = `
+      <div class="center mt">
+        <p class="${cls}" style="font-size:1.15rem;font-weight:bold">${title}</p>
+        ${h.loss_reason ? `<p class="dim small">${esc(h.loss_reason)}</p>` : ""}
+        ${lootLines.length ? `<p class="mt">${lootLines.join(" · ")}</p>` : ""}
+        <button class="btn primary block mt" onclick="closeHack()">Continue</button>
+      </div>`;
+  }
+
   const actionsHtml = h.status === "active" ? `
     <div class="ap-dots">${apDots}</div>
     <div class="small center dim mb">${h.ap}/${h.ap_max} AP · Turn ${h.turn}/${h.turn_limit}</div>
@@ -271,14 +290,7 @@ function renderHack() {
         </button>`).join("")}
     </div>
     <button class="btn block mt" onclick="endTurn()">End Turn ▸ (target counterattacks)</button>
-  ` : `
-    <div class="center mt">
-      <p class="${h.status === "won" ? "green" : h.status === "lost" ? "red" : "amber"}" style="font-size:1.1rem">
-        ${h.status === "won" ? "🔓 ACCESS GRANTED" : h.status === "lost" ? "🚨 BUSTED" : "⚡ DISCONNECTED"}
-      </p>
-      <div id="hack-result" class="small mt"></div>
-      <button class="btn primary block mt" onclick="closeHack()">Continue</button>
-    </div>`;
+  ` : resultHtml;
 
   const logHtml = h.log.map(l => `<div class="${l.kind}">${esc(l.msg)}</div>`).join("");
 
@@ -304,23 +316,6 @@ function renderHack() {
   // scroll log to bottom
   const logEl = $("hack-log");
   if (logEl) logEl.scrollTop = logEl.scrollHeight;
-
-  // show loot result when finished
-  if (h.status !== "active") {
-    fetch("/api/hack").then(r => r.json()).then(d => {
-      const hh = d.hack;
-      if (hh && hh.status !== "active") renderHackResult(hh);
-    }).catch(() => {});
-  }
-}
-
-function renderHackResult(h) {
-  const el = $("hack-result");
-  if (!el) return;
-  const s = G.state;
-  // loot_earned is not exposed in view; derive from log lines instead
-  const lastLines = h.log.slice(-4).map(l => `<div class="${l.kind}">${esc(l.msg)}</div>`).join("");
-  el.innerHTML = lastLines;
 }
 
 async function hackAction(actionId) {
@@ -376,7 +371,8 @@ function renderScripts() {
           <span class="small ${s.resources.credits >= sc.cost ? "green" : "red"}">${fmt(sc.cost)} credits</span>
           <span class="flex">
             <button class="btn small" onclick="buyScript('${sid}',1)" ${locked || s.resources.credits < sc.cost ? "disabled" : ""}>Buy</button>
-            <button class="btn small" onclick="buyScript('${sid}',10)" ${locked || s.resources.credits < sc.cost * 10 ? "disabled" : ""}>x10</button>
+            <button class="btn small" onclick="buyScript('${sid}',10)" ${locked || s.resources.credits < sc.cost ? "disabled" : ""}>x10</button>
+            <button class="btn small" onclick="buyScript('${sid}',-1)" ${locked || s.resources.credits < sc.cost ? "disabled" : ""}>Max</button>
           </span>
         </div>
       </div>`;
@@ -390,7 +386,7 @@ async function buyScript(scriptId, amount) {
     if (data.state) G.state = data.state;
     await refreshContent();
     render();
-    if (data.ok) toast(`Purchased ${amount}x script.`);
+    if (data.ok) toast(`Purchased ${data.bought || amount}x script for ${fmt(data.spent)} credits.`);
     else toast(data.error || "Purchase failed.", true);
   } catch (e) {
     toast(e.message, true);

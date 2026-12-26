@@ -113,7 +113,7 @@ def with_state(user_id: int, fn):
 
 def public_state(state: dict, user: dict) -> dict:
     """Serialize the full game state for the frontend."""
-    out = st_script_output = engine.script_output(state)
+    out = engine.script_output(state)
     xp_need = xp_for_level(state["level"])
     return {
         "user": {"username": user["username"], "is_admin": bool(user["is_admin"])},

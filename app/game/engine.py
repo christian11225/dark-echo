@@ -83,22 +83,48 @@ def apply_offline_cap(state: dict, elapsed_seconds: int) -> int:
 
 # --- market actions ----------------------------------------------------------
 
+def _unit_cost(state: dict, script_id: str, owned: int) -> int:
+    """Cost of one unit when `owned` are already held."""
+    s = SCRIPTS[script_id]
+    cost_mult = max(0.5, 1.0 - st.skill_bonus(state, "cost_mult"))
+    return int(s["base_cost"] * (s["cost_mult"] ** owned) * cost_mult)
+
+
+def script_cost(state: dict, script_id: str) -> int:
+    """Cost of the next unit of a script (exponential scaling)."""
+    return _unit_cost(state, script_id, state.get("scripts", {}).get(script_id, 0))
+
+
 def buy_script(state: dict, script_id: str, amount: int = 1) -> dict:
     if script_id not in SCRIPTS:
         return {"ok": False, "error": "Unknown script."}
     s = SCRIPTS[script_id]
     if state["level"] < s["unlock_level"]:
         return {"ok": False, "error": f"Requires level {s['unlock_level']}."}
-    amount = max(1, min(int(amount), 100))
-    total = 0
-    for _ in range(amount):
-        total += script_cost(state, script_id)
+
+    owned_now = state.get("scripts", {}).get(script_id, 0)
+
+    if amount == -1:
+        # "max": buy as many as affordable (cap 500 per transaction)
+        amount, total = 0, 0
+        while amount < 500:
+            c = _unit_cost(state, script_id, owned_now + amount)
+            if state["credits"] - total < c:
+                break
+            total += c
+            amount += 1
+        if amount == 0:
+            return {"ok": False, "error": "Not enough credits."}
+    else:
+        amount = max(1, min(int(amount), 100))
+        total = sum(_unit_cost(state, script_id, owned_now + i) for i in range(amount))
+
     if state["credits"] < total:
         return {"ok": False, "error": "Not enough credits."}
     state["credits"] -= total
-    state["scripts"][script_id] = state.get("scripts", {}).get(script_id, 0) + amount
+    state["scripts"][script_id] = owned_now + amount
     st.add_log(state, f"Purchased {amount}x {s['name']} for {total} credits.", "market")
-    return {"ok": True, "spent": total, "owned": state["scripts"][script_id]}
+    return {"ok": True, "spent": total, "bought": amount, "owned": state["scripts"][script_id]}
 
 
 def research_action(state: dict, action_id: str) -> dict:

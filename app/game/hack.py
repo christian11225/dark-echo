@@ -78,6 +78,8 @@ def get_hack_view(state: dict) -> dict | None:
         "weaknesses": weaknesses if h["weaknesses_revealed"] else None,
         "log": h["log"][-30:],
         "status": h["status"],
+        "loss_reason": h.get("loss_reason"),
+        "loot_earned": h.get("loot_earned"),
         "actions": _available_actions(state),
     }
 
