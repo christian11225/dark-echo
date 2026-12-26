@@ -9,6 +9,8 @@ combo keeps working. The board can be refreshed for new opponents.
 import random
 import time
 from .content import EXPLOITS
+from . import state as st
+from . import loot as loot_mod
 
 # ---------------------------------------------------------------------------
 # MODIFIERS — special enemy traits that demand a different approach.
@@ -80,13 +82,39 @@ REFRESH_COOLDOWN = 30          # seconds between free refreshes
 REFRESH_COST = 25              # credits to refresh instantly during cooldown
 
 
+def player_dps(state: dict) -> float:
+    """Conservative estimate of the player's damage per turn with their best
+    available exploit. Used to scale enemies so fights last a few turns
+    regardless of level — instead of a fixed curve that becomes trivial or
+    impossible."""
+    level = state["level"]
+    researched = state.get("researched", [])
+    dmg_mult = (1 + st.skill_bonus(state, "damage_mult")
+                + loot_mod.gear_bonus(state, "damage_mult")) * state.get("prestige_mult", 1.0)
+    ap_max = 3 + int(st.skill_bonus(state, "ap_bonus"))
+    best = 0.0
+    for eid, a in EXPLOITS.items():
+        if a["unlock_level"] > level:
+            continue
+        if a["research_cost"] > 0 and eid not in researched:
+            continue
+        eff = a["damage"] * 1.6 * dmg_mult          # conservative avg weakness
+        per_turn = eff * (ap_max / max(1, a["ap"]))
+        if a["cooldown"] > 0:
+            per_turn /= (1 + a["cooldown"])         # cooldown downtime
+        best = max(best, per_turn)
+    return best
+
+
 def _scaled(value: float, lo: float, hi: float, rng: random.Random) -> float:
     return value * rng.uniform(lo, hi)
 
 
-def generate_enemy(player_level: int, rng: random.Random, force_index: int = 0) -> dict:
-    """Generate one random enemy scaled around the player's level.
-    Variance means some enemies are comfortably beatable, others are a stretch."""
+def generate_enemy(player_level: int, rng: random.Random, force_index: int = 0,
+                   state: dict | None = None) -> dict:
+    """Generate one random enemy. When `state` is given, the firewall scales
+    to the player's actual damage output (dynamic difficulty) so a fight
+    lasts a few turns at any level. Falls back to a level curve otherwise."""
     lvl = max(1, player_level)
     prefix = rng.choice(ENEMY_PREFIX)
     noun = rng.choice(ENEMY_NOUN)
@@ -95,19 +123,27 @@ def generate_enemy(player_level: int, rng: random.Random, force_index: int = 0) 
     # difficulty roll: most are near your level, some easier, some too tough
     difficulty_roll = rng.random()
     if difficulty_roll < 0.15:
-        tier_mult, tier_label = 0.65, "easy"       # comfortably beatable
+        tier_mult, tier_label = 0.7, "easy"
     elif difficulty_roll < 0.70:
-        tier_mult, tier_label = rng.uniform(0.9, 1.15), "even"   # your level
+        tier_mult, tier_label = rng.uniform(0.95, 1.15), "even"
     elif difficulty_roll < 0.90:
-        tier_mult, tier_label = rng.uniform(1.2, 1.5), "hard"    # a stretch
+        tier_mult, tier_label = rng.uniform(1.3, 1.6), "hard"
     else:
-        tier_mult, tier_label = rng.uniform(1.7, 2.4), "deadly"  # probably too tough
+        tier_mult, tier_label = rng.uniform(1.8, 2.4), "deadly"
 
-    # base stats scale exponentially with level, then variance
-    base_firewall = 90 * (1.16 ** (lvl - 1))
-    firewall = int(_scaled(base_firewall, 0.85, 1.2, rng) * tier_mult)
-    trace_rate = max(3, int(_scaled(3 + lvl * 0.5, 0.8, 1.3, rng) * (0.7 + tier_mult * 0.4)))
-    turn_limit = int(rng.uniform(10, 16))
+    # firewall: dynamic (based on player dps) or level-curve fallback
+    if state is not None:
+        dps = max(60.0, player_dps(state))
+        turns_needed = rng.uniform(2.4, 3.8)
+        firewall = int(dps * turns_needed * tier_mult)
+        firewall = max(70, min(firewall, int(dps * 6 * tier_mult)))
+    else:
+        base_firewall = 90 * (1.16 ** (lvl - 1))
+        firewall = int(_scaled(base_firewall, 0.85, 1.2, rng) * tier_mult)
+
+    # trace rate: moderate, but always a real factor so stealth matters
+    trace_rate = int(min(12, max(5, 5 + lvl * 0.12 + rng.uniform(-1, 2))))
+    turn_limit = int(rng.uniform(11, 15))
 
     # weaknesses: 1-2 random exploits get a multiplier
     exploit_ids = [e for e in EXPLOITS]
@@ -115,8 +151,9 @@ def generate_enemy(player_level: int, rng: random.Random, force_index: int = 0) 
     for eid in rng.sample(exploit_ids, k=min(2, len(exploit_ids))):
         weaknesses[eid] = round(rng.uniform(1.6, 3.0), 1)
 
-    # loot scales with difficulty and level
-    loot_base = 40 * (1.18 ** (lvl - 1)) * tier_mult
+    # loot scales with the enemy's firewall (tougher fight = bigger reward)
+    # plus a level component so progression keeps feeding the economy
+    loot_base = (firewall * 0.55 + 30 * (1.15 ** (lvl - 1))) * tier_mult
     loot = {
         "credits": int(_scaled(loot_base, 0.85, 1.3, rng)),
         "data": int(_scaled(loot_base * 0.3, 0.85, 1.3, rng)),
@@ -158,10 +195,10 @@ def generate_enemy(player_level: int, rng: random.Random, force_index: int = 0) 
     }
 
 
-def generate_board(player_level: int, seed: int | None = None) -> list[dict]:
+def generate_board(player_level: int, seed: int | None = None, state: dict | None = None) -> list[dict]:
     """Generate a fresh board of enemies."""
     rng = random.Random(seed if seed is not None else random.randbytes(8).hex())
-    return [generate_enemy(player_level, rng, i) for i in range(BOARD_SIZE)]
+    return [generate_enemy(player_level, rng, i, state=state) for i in range(BOARD_SIZE)]
 
 
 def get_modifier(enemy: dict) -> dict:

@@ -42,20 +42,20 @@ EXPLOITS = {
     "zeroday": {
         "name": "Zero-Day",
         "desc": "An unknown vulnerability. Devastating and nearly silent.",
-        "damage": 300, "trace": 10, "ap": 3, "cooldown": 4,
+        "damage": 300, "trace": 18, "ap": 3, "cooldown": 4,
         "unlock_level": 16, "research_cost": 6000, "kind": "exploit",
     },
     "rootkit": {
         "name": "Rootkit Deploy",
         "desc": "Burrow deep into the kernel. Massive damage, low trace.",
-        "damage": 500, "trace": 20, "ap": 3, "cooldown": 5,
+        "damage": 500, "trace": 28, "ap": 3, "cooldown": 5,
         "unlock_level": 24, "research_cost": 25000, "kind": "exploit",
     },
     # Procedurally scaled endgame exploit
     "singularity": {
         "name": "Singularity",
         "desc": "Collapse the target's entire stack into a single point.",
-        "damage": 2000, "trace": 35, "ap": 4, "cooldown": 6,
+        "damage": 2000, "trace": 48, "ap": 4, "cooldown": 6,
         "unlock_level": 40, "research_cost": 250000, "kind": "exploit",
     },
 }

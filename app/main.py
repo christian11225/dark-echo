@@ -58,6 +58,20 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Dark Echo", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def no_cache_static(request: Request, call_next):
+    """Prevent browsers from serving stale JS/CSS/HTML after a deploy."""
+    response = await call_next(request)
+    path = request.url.path
+    if path.endswith((".js", ".css", ".html")) or path in ("/", "/game", "/login", "/admin"):
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    return response
+
+
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
@@ -385,7 +399,7 @@ def api_targets(user: dict = Depends(current_user)):
 def _ensure_board(state: dict):
     """Generate a board if there isn't one or it's stale."""
     if not state.get("target_board"):
-        state["target_board"] = enemies_mod.generate_board(state["level"])
+        state["target_board"] = enemies_mod.generate_board(state["level"], state=state)
         state["board_updated"] = int(time.time())
 
 
@@ -414,7 +428,7 @@ def api_board_refresh(user: dict = Depends(current_user)):
             if s["credits"] < cost:
                 return {"ok": False, "error": f"Refresh costs {cost} credits during cooldown ({enemies_mod.REFRESH_COOLDOWN - elapsed}s left)."}
             s["credits"] -= cost
-        s["target_board"] = enemies_mod.generate_board(s["level"])
+        s["target_board"] = enemies_mod.generate_board(s["level"], state=s)
         s["board_updated"] = now
         st.add_log(s, "Scanned for new targets.", "info")
         return {"ok": True, "board": s["target_board"]}
