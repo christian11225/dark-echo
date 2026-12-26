@@ -11,6 +11,8 @@ from .content import (ALL_ACTIONS, EXPLOITS, STEALTH, UTILITY,
                       get_target, available_targets)
 from . import state as st
 from . import engine
+from . import loot as loot_mod
+from . import achievements as ach_mod
 
 TRACE_MAX = 100.0
 BASE_AP = 3
@@ -80,6 +82,8 @@ def get_hack_view(state: dict) -> dict | None:
         "status": h["status"],
         "loss_reason": h.get("loss_reason"),
         "loot_earned": h.get("loot_earned"),
+        "drop": h.get("drop"),
+        "achievements_unlocked": h.get("achievements_unlocked", []),
         "actions": _available_actions(state),
     }
 
@@ -148,17 +152,20 @@ def perform_action(state: dict, action_id: str) -> dict:
 def _do_exploit(state: dict, h: dict, target: dict, aid: str, a: dict):
     weaknesses = target.get("weaknesses", {})
     mult = weaknesses.get(aid, 1.0)
-    dmg_mult = 1.0 + st.skill_bonus(state, "damage_mult")
+    dmg_mult = (1.0 + st.skill_bonus(state, "damage_mult")
+                + loot_mod.gear_bonus(state, "damage_mult"))
     damage = a["damage"] * mult * dmg_mult
 
-    crit_chance = st.skill_bonus(state, "crit_chance")
+    crit_chance = (st.skill_bonus(state, "crit_chance")
+                   + loot_mod.gear_bonus(state, "crit_chance"))
     crit = random.random() < crit_chance
     if crit:
         damage *= 2.0
 
     # firing an exploit raises heat slightly over time
     h["firewall"] -= damage
-    trace_mult = max(0.2, 1.0 - st.skill_bonus(state, "trace_mult"))
+    trace_mult = max(0.2, 1.0 - st.skill_bonus(state, "trace_mult")
+                     - loot_mod.gear_bonus(state, "trace_mult"))
     trace_gain = a["trace"] * trace_mult
     if mult <= 0.5:
         trace_gain *= 1.5  # using a resisted exploit is extra noisy
@@ -202,7 +209,8 @@ def end_turn(state: dict) -> dict:
     target = get_target(h["target_id"]) or {}
 
     # target fights back: passive trace growth
-    trace_mult = max(0.2, 1.0 - st.skill_bonus(state, "trace_mult"))
+    trace_mult = max(0.2, 1.0 - st.skill_bonus(state, "trace_mult")
+                     - loot_mod.gear_bonus(state, "trace_mult"))
     gain = target.get("trace_rate", 5) * trace_mult
     h["trace"] = min(TRACE_MAX, h["trace"] + gain)
     _hlog(h, f"— Turn {h['turn']} ends. Target countermeasures: +{int(gain)}% trace.", "turn")
@@ -255,9 +263,15 @@ def _resolve(state: dict, h: dict, target: dict):
         ghost_bonus = 0.0
         if h["trace"] < 40:
             ghost_bonus = st.skill_bonus(state, "ghost_loot")
-        bonus = 1.0 + ghost_bonus
-        credits = int(loot["credits"] * mult * bonus)
-        data = int(loot["data"] * mult * bonus)
+        # gear bonuses: flat loot mult + credit-specific mult + all_mult
+        gear_loot = loot_mod.gear_bonus(state, "loot_mult")
+        gear_credits = loot_mod.gear_bonus(state, "credits_mult_perm")
+        gear_all = loot_mod.gear_bonus(state, "all_mult")
+        bonus = 1.0 + ghost_bonus + gear_loot + gear_all
+        credit_bonus = bonus + gear_credits
+
+        credits = int(loot["credits"] * mult * credit_bonus)
+        data = int(loot["data"] * mult * (bonus + loot_mod.gear_bonus(state, "data_mult_perm")))
         xp = int(loot["xp"] * bonus)
         rep = loot["rep"]
 
@@ -271,12 +285,40 @@ def _resolve(state: dict, h: dict, target: dict):
         levels = st.grant_xp(state, xp)
         engine.add_heat(state, 4 + target.get("tier", 0) * 3)
 
+        # ghost-run flag for achievement
+        if h["trace"] < 20:
+            state.setdefault("flags", {})["ghost_run"] = True
+
         h["loot_earned"] = {"credits": credits, "data": data, "xp": xp, "rep": rep}
         ghost_msg = f" Ghost bonus +{int(ghost_bonus * 100)}%!" if ghost_bonus else ""
         _hlog(h, f"Loot: +{credits} credits, +{data} data, +{xp} XP, +{rep} rep.{ghost_msg}", "success")
         st.add_log(state, f"Hacked {target.get('name')}: +{credits} credits, +{rep} rep.", "success")
         if levels:
             _hlog(h, f"Level up! Now level {state['level']}.", "level")
+
+        # --- rarity drop roll ---
+        tier = target.get("tier", 0)
+        luck = st.skill_bonus(state, "luck") + loot_mod.gear_bonus(state, "luck")
+        drop = loot_mod.roll_item(tier, luck, random)
+        if drop:
+            if drop["kind"] == "cache":
+                gained = loot_mod.apply_cache_item(state, drop, loot)
+                drop["cache_gained"] = gained
+                gain_msg = ", ".join(f"+{v} {k}" for k, v in gained.items())
+                _hlog(h, f"📦 {drop['rarity'].upper()} drop: {drop['icon']} {drop['name']}! ({gain_msg})",
+                      f"rarity-{drop['rarity']}")
+            else:
+                state.setdefault("inventory", []).append(drop)
+                _hlog(h, f"📦 {drop['rarity'].upper()} drop: {drop['icon']} {drop['name']}! "
+                         f"{drop['desc']}", f"rarity-{drop['rarity']}")
+            st.add_log(state, f"{drop['rarity'].capitalize()} drop: {drop['name']}!",
+                       f"rarity-{drop['rarity']}")
+            h["drop"] = drop
+
+        # --- achievements ---
+        for a in ach_mod.check_achievements(state):
+            _hlog(h, f"🏆 Achievement unlocked: {a['name']}", "achievement")
+            h.setdefault("achievements_unlocked", []).append(a)
 
     elif status == "lost":
         penalty = state["credits"] * 0.10

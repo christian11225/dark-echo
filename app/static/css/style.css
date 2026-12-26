@@ -255,8 +255,7 @@ label { display: block; font-size: 0.75rem; color: var(--text-dim); margin: 12px
 .toast.error { border-color: var(--red); color: var(--red); }
 
 /* admin table */
-table.admin { width: 100%; border-collapse: collapse; font-size: 0.8rem; }
-table.admin th, table.admin td { padding: 8px 6px; border-bottom: 1px solid var(--border); text-align: left; }
+table.admin { width: 100%; border-collapse: collapse; font-size: 0.8rem; }table.admin th, table.admin td { padding: 8px 6px; border-bottom: 1px solid var(--border); text-align: left; }
 table.admin th { color: var(--text-dim); text-transform: uppercase; font-size: 0.65rem; letter-spacing: 1px; }
 @media (max-width: 640px) {
   table.admin thead { display: none; }
@@ -264,3 +263,83 @@ table.admin th { color: var(--text-dim); text-transform: uppercase; font-size: 0
   table.admin td { display: flex; justify-content: space-between; border: none; padding: 3px 0; }
   table.admin td::before { content: attr(data-label); color: var(--text-dim); font-size: 0.65rem; text-transform: uppercase; }
 }
+
+/* ---------- rarity tiers ---------- */
+.rarity-common    { --rc: #9aa89a; }
+.rarity-uncommon  { --rc: #33ff66; }
+.rarity-rare      { --rc: #55aaff; }
+.rarity-epic      { --rc: #cc66ff; }
+.rarity-legendary { --rc: #ffaa00; }
+
+.rarity-card {
+  border: 1px solid var(--rc, var(--border)) !important;
+  position: relative;
+}
+.rarity-card .rname { color: var(--rc); font-weight: bold; }
+.rarity-tag {
+  display: inline-block; font-size: 0.6rem; padding: 1px 7px; border-radius: 9px;
+  border: 1px solid var(--rc); color: var(--rc); text-transform: uppercase;
+  letter-spacing: 1px; margin-left: 6px; vertical-align: middle;
+}
+.rarity-legendary.rarity-card {
+  box-shadow: 0 0 12px rgba(255,170,0,0.25), inset 0 0 20px rgba(255,170,0,0.05);
+  animation: legendaryGlow 2.5s ease-in-out infinite;
+}
+@keyframes legendaryGlow {
+  0%, 100% { box-shadow: 0 0 8px rgba(255,170,0,0.2); }
+  50% { box-shadow: 0 0 20px rgba(255,170,0,0.45); }
+}
+.rarity-epic.rarity-card { box-shadow: 0 0 10px rgba(204,102,255,0.18); }
+
+/* log lines colored by rarity */
+.hack-log .rarity-common    { color: #9aa89a; }
+.hack-log .rarity-uncommon  { color: var(--green); }
+.hack-log .rarity-rare      { color: var(--blue); }
+.hack-log .rarity-epic      { color: #cc66ff; font-weight: bold; }
+.hack-log .rarity-legendary { color: var(--amber); font-weight: bold; text-shadow: 0 0 8px rgba(255,170,0,0.5); }
+.hack-log .achievement, .event-log .achievement { color: var(--amber); font-weight: bold; }
+.event-log .rarity-rare { color: var(--blue); }
+.event-log .rarity-epic { color: #cc66ff; }
+.event-log .rarity-legendary { color: var(--amber); font-weight: bold; }
+
+/* drop reveal in hack end screen */
+.drop-reveal {
+  border: 1px solid var(--rc); border-radius: 8px; padding: 14px; margin: 12px 0;
+  text-align: center; background: var(--bg-panel2);
+}
+.drop-reveal .drop-icon { font-size: 2rem; }
+.drop-reveal .drop-name { color: var(--rc); font-weight: bold; font-size: 1.05rem; margin: 6px 0 2px; }
+.drop-reveal .drop-rarity { font-size: 0.65rem; text-transform: uppercase; letter-spacing: 2px; color: var(--rc); }
+.drop-reveal .drop-desc { font-size: 0.75rem; color: var(--text-dim); margin-top: 6px; }
+
+/* ---------- inventory ---------- */
+.inv-grid { display: grid; grid-template-columns: 1fr; gap: 10px; }
+@media (min-width: 640px) { .inv-grid { grid-template-columns: 1fr 1fr; } }
+.inv-item .icon { font-size: 1.4rem; margin-right: 8px; vertical-align: middle; }
+.inv-item.equipped { background: #16210f; }
+.equipped-badge { color: var(--green); font-size: 0.65rem; text-transform: uppercase; letter-spacing: 1px; }
+
+/* ---------- achievements ---------- */
+.ach-row { display: flex; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--bg-panel2); }
+.ach-row .aicon { font-size: 1.3rem; width: 32px; text-align: center; }
+.ach-row.locked { opacity: 0.4; }
+.ach-row .aname { font-size: 0.85rem; }
+.ach-row .adesc { font-size: 0.72rem; color: var(--text-dim); }
+.ach-row .areward { font-size: 0.65rem; color: var(--amber); }
+.ach-row.unlocked .aname { color: var(--green); }
+
+/* ---------- contextual hints ---------- */
+.hint-box {
+  border: 1px solid var(--blue); border-radius: 8px; padding: 12px 14px;
+  margin-bottom: 14px; background: rgba(85,170,255,0.06); font-size: 0.8rem;
+}
+.hint-box h3 { color: var(--blue); font-size: 0.8rem; margin-bottom: 6px; letter-spacing: 1px; }
+.hint-box p { color: var(--text); margin: 4px 0; }
+.hint-box .hint-dismiss { margin-top: 8px; }
+.hint-box kbd {
+  background: var(--bg); border: 1px solid var(--border); border-radius: 3px;
+  padding: 0 5px; font-size: 0.75rem; color: var(--green);
+}
+
+/* title next to username */
+.player-title { color: var(--amber); font-size: 0.7rem; margin-left: 6px; }

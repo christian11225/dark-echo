@@ -36,6 +36,7 @@
     <button data-tab="hack" id="tabbtn-hack" class="hidden">Hack<span class="tab-badge hidden" id="hack-badge">●</span></button>
     <button data-tab="scripts">Scripts</button>
     <button data-tab="skills">Skills</button>
+    <button data-tab="loot">Loot<span class="tab-badge hidden" id="loot-badge"></span></button>
     <button data-tab="prestige">Identity</button>
   </nav>
 
@@ -65,6 +66,7 @@
 
   <!-- TARGETS -->
   <section id="tab-targets" class="tab-page hidden">
+    <div class="hint-box hidden" id="hint-targets"></div>
     <div class="panel">
       <h2>// AVAILABLE TARGETS <span class="dim">— choose your mark</span></h2>
       <div id="targets-list"></div>
@@ -73,6 +75,7 @@
 
   <!-- HACK -->
   <section id="tab-hack" class="tab-page hidden">
+    <div class="hint-box hidden" id="hint-hack"></div>
     <div class="panel" id="hack-panel">
       <div id="hack-content"></div>
     </div>
@@ -80,6 +83,7 @@
 
   <!-- SCRIPTS (idle market) -->
   <section id="tab-scripts" class="tab-page hidden">
+    <div class="hint-box hidden" id="hint-scripts"></div>
     <div class="panel">
       <h2>// SCRIPT MARKET <span class="dim">— passive income, even offline</span></h2>
       <p class="dim small mb">Scripts run 24/7 and earn while you're away (up to <span id="offline-cap">8</span>h offline).</p>
@@ -89,6 +93,7 @@
 
   <!-- SKILLS -->
   <section id="tab-skills" class="tab-page hidden">
+    <div class="hint-box hidden" id="hint-skills"></div>
     <div class="panel">
       <h2>// SKILL TREE <span class="dim">— <span id="skills-sp"></span> points available</span></h2>
       <div id="skills-list"></div>
@@ -99,8 +104,26 @@
     </div>
   </section>
 
+  <!-- LOOT (inventory + achievements) -->
+  <section id="tab-loot" class="tab-page hidden">
+    <div class="hint-box hidden" id="hint-loot"></div>
+    <div class="panel">
+      <h2>// INVENTORY <span class="dim">— <span id="inv-count"></span> · gear equipped: <span id="inv-equipped"></span></span></h2>
+      <div id="inventory-list"></div>
+    </div>
+    <div class="panel">
+      <h2>// TITLES</h2>
+      <div id="titles-list" class="small"></div>
+    </div>
+    <div class="panel">
+      <h2>// ACHIEVEMENTS <span class="dim">— <span id="ach-count"></span></span></h2>
+      <div id="achievements-list"></div>
+    </div>
+  </section>
+
   <!-- IDENTITY / PRESTIGE -->
   <section id="tab-prestige" class="tab-page hidden">
+    <div class="hint-box hidden" id="hint-prestige"></div>
     <div class="panel">
       <h2>// IDENTITY</h2>
       <div id="prestige-content"></div>

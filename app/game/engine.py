@@ -5,8 +5,10 @@ research, skill upgrades, heat decay and prestige.
 """
 
 import time
+import random
 from .content import SCRIPTS, ALL_ACTIONS, SKILLS, xp_for_level
 from . import state as st
+from . import loot as loot_mod
 
 BASE_OFFLINE_HOURS = 8
 HEAT_DECAY_PER_HOUR = 4.0       # heat lost per hour idle
@@ -17,7 +19,9 @@ HEAT_MAX = 100.0
 
 def script_output(state: dict) -> dict:
     """Current per-second output of all owned scripts: {'credits': x, 'data': y}."""
-    idle_mult = (1.0 + st.skill_bonus(state, "idle_mult")) * state.get("prestige_mult", 1.0)
+    idle_mult = (1.0 + st.skill_bonus(state, "idle_mult")
+                 + loot_mod.gear_bonus(state, "idle_mult")
+                 + loot_mod.gear_bonus(state, "all_mult")) * state.get("prestige_mult", 1.0)
     out = {"credits": 0.0, "data": 0.0}
     for sid, count in state.get("scripts", {}).items():
         if count <= 0:
@@ -30,6 +34,9 @@ def script_output(state: dict) -> dict:
             out["credits"] += rate
         if s["resource"] in ("data", "both"):
             out["data"] += rate
+    # permanent credit/data multipliers from gear
+    out["credits"] *= (1.0 + loot_mod.gear_bonus(state, "credits_mult_perm"))
+    out["data"] *= (1.0 + loot_mod.gear_bonus(state, "data_mult_perm"))
     return out
 
 
@@ -39,6 +46,65 @@ def script_cost(state: dict, script_id: str) -> int:
     owned = state.get("scripts", {}).get(script_id, 0)
     cost_mult = max(0.5, 1.0 - st.skill_bonus(state, "cost_mult"))
     return int(s["base_cost"] * (s["cost_mult"] ** owned) * cost_mult)
+
+
+# --- random idle events --------------------------------------------------------
+
+RANDOM_EVENTS = [
+    {"id": "cred_dump", "kind": "good", "weight": 30,
+     "msg": "Your botnet found a credentials dump!",
+     "apply": lambda s, mag: _gain(s, "credits", 60 * mag)},
+    {"id": "data_mining", "kind": "good", "weight": 30,
+     "msg": "A script struck a data vein!",
+     "apply": lambda s, mag: _gain(s, "data", 40 * mag)},
+    {"id": "zero_day_find", "kind": "good", "weight": 8,
+     "msg": "One of your scripts discovered a zero-day! Bonus data.",
+     "apply": lambda s, mag: _gain(s, "data", 300 * mag)},
+    {"id": "wallet_fall", "kind": "good", "weight": 5,
+     "msg": "A misplaced wallet of credits landed in your lap!",
+     "apply": lambda s, mag: _gain(s, "credits", 500 * mag)},
+    {"id": "script_detected", "kind": "bad", "weight": 20,
+     "msg": "A script got flagged! Data lost in the cleanup.",
+     "apply": lambda s, mag: _gain(s, "data", -30 * mag)},
+    {"id": "ip_banned", "kind": "bad", "weight": 15,
+     "msg": "One of your IPs got banned. Minor credit loss.",
+     "apply": lambda s, mag: _gain(s, "credits", -40 * mag)},
+    {"id": "heat_spike", "kind": "bad", "weight": 12,
+     "msg": "Someone sniffed around your connection. Heat rising!",
+     "apply": lambda s, mag: add_heat(s, 8 * mag)},
+]
+
+
+def _gain(state: dict, resource: str, amount: float):
+    if resource == "credits":
+        state["credits"] = max(0.0, state["credits"] + amount)
+        if amount > 0:
+            state["total_earned"] = state.get("total_earned", 0.0) + amount
+    elif resource == "data":
+        state["data"] = max(0.0, state["data"] + amount)
+
+
+def roll_random_event(state: dict, elapsed_seconds: int, rng: random.Random) -> dict | None:
+    """Chance of a random event scales with elapsed time and script count.
+    Roughly one event per ~20 min of active idling with a few scripts."""
+    script_count = sum(state.get("scripts", {}).values())
+    if script_count == 0 or elapsed_seconds < 30:
+        return None
+    # probability per tick: modest, scales with scripts and time
+    chance = min(0.30, 0.004 * script_count * (elapsed_seconds / 60.0))
+    if rng.random() > chance:
+        return None
+    total_w = sum(e["weight"] for e in RANDOM_EVENTS)
+    roll = rng.random() * total_w
+    acc = 0
+    for e in RANDOM_EVENTS:
+        acc += e["weight"]
+        if roll <= acc:
+            mag = max(1.0, state["level"] * 0.15)
+            e["apply"](state, mag)
+            st.add_log(state, f"⚡ {e['msg']}", e["kind"] if e["kind"] == "good" else "danger")
+            return {"id": e["id"], "msg": e["msg"], "kind": e["kind"]}
+    return None
 
 
 def tick(state: dict, now: int | None = None) -> dict:
@@ -61,7 +127,13 @@ def tick(state: dict, now: int | None = None) -> dict:
     state["data"] += data
     state["total_earned"] = state.get("total_earned", 0.0) + credits
     state["last_tick"] = now
-    return {"elapsed": elapsed, "credits": credits, "data": data}
+
+    # random idle event (only for meaningful elapsed time)
+    event = None
+    if elapsed >= 30:
+        event = roll_random_event(state, elapsed, random)
+
+    return {"elapsed": elapsed, "credits": credits, "data": data, "event": event}
 
 
 def offline_summary(state: dict) -> dict | None:
@@ -181,6 +253,7 @@ def add_heat(state: dict, amount: float):
         lost = state["credits"] * 0.25
         state["credits"] -= lost
         state["heat"] = 50.0
+        state.setdefault("flags", {})["survived_raid"] = True
         st.add_log(state,
                    f"🚔 POLICE RAID! Your heat hit the maximum. "
                    f"You lost {int(lost)} credits bribing your way out.", "danger")

@@ -34,6 +34,13 @@ def default_state() -> dict:
         "hacks_lost": 0,
         # --- idle scripts: script_id -> count owned ---
         "scripts": {},
+        # --- loot & collection ---
+        "inventory": [],         # dropped items (see loot.py)
+        "active_title": None,    # cosmetic title shown next to username
+        "achievements": [],      # unlocked achievement ids
+        # --- onboarding / hints ---
+        "seen_hints": [],        # hint ids already shown
+        "flags": {},             # one-shot event flags (ghost_run, survived_raid, …)
         # --- active hack session (or None) ---
         "hack": None,
         # --- stats / log ---

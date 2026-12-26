@@ -72,6 +72,84 @@ function showModal(html) {
 }
 function hideModal() { $("modal-backdrop").classList.add("hidden"); }
 
+// ---------- contextual hints (first-time explanations per screen) ----------
+
+const HINTS = {
+  targets: {
+    title: "// CHOOSING A TARGET",
+    html: `<p>Each target has a <span class="red">firewall</span> you must breach and a
+           <span class="amber">trace rate</span> that rises every turn.</p>
+           <p class="mt">Higher tiers (blue → amber → red tags) give better loot but hit harder.
+           Requirements are listed per target — level up and gain <span class="green">reputation</span> to unlock more.</p>`,
+  },
+  hack: {
+    title: "// HOW HACKING WORKS",
+    html: `<p>You have <span class="green">AP</span> (action points) per turn. Spend them on:</p>
+           <p class="mt"><span class="red">■ Exploits</span> — damage the firewall, but raise your <span class="amber">trace</span>.</p>
+           <p><span class="blue">■ Stealth</span> — lower your trace. No damage.</p>
+           <p><span class="amber">■ Utility</span> — <kbd>Port Scan</kbd> reveals which exploits are extra effective (weaknesses!).</p>
+           <p class="mt">Breach the firewall to <span class="red">0</span> before trace hits <span class="amber">100%</span> or you run out of turns.
+           Then press <kbd>End Turn</kbd> — the target counterattacks.</p>`,
+  },
+  scripts: {
+    title: "// PASSIVE INCOME",
+    html: `<p>Scripts earn <span class="green">credits</span> and <span class="blue">data</span> 24/7 — even while you're offline
+           (up to <span class="green">8 hours</span>, more via skills).</p>
+           <p class="mt">Each purchase makes the next one pricier. Use <kbd>Max</kbd> to buy as many as you can afford.
+           Reinvest hack loot here to snowball.</p>`,
+  },
+  skills: {
+    title: "// SKILLS & RESEARCH",
+    html: `<p>Every level grants a <span class="green">skill point</span>. Spend them in three branches:
+           <span class="red">Black Hat</span> (damage), <span class="blue">Ghost</span> (stealth),
+           <span class="amber">Architect</span> (idle economy).</p>
+           <p class="mt"><span class="blue">Research</span> spends <span class="blue">data</span> to unlock new exploits and stealth moves —
+           stronger tools for harder targets.</p>`,
+  },
+  loot: {
+    title: "// LOOT & RARITY",
+    html: `<p>Winning hacks can drop items in five rarities:
+           <span style="color:#9aa89a">Common</span> →
+           <span style="color:#33ff66">Uncommon</span> →
+           <span style="color:#55aaff">Rare</span> →
+           <span style="color:#cc66ff">Epic</span> →
+           <span style="color:#ffaa00">Legendary</span>.</p>
+           <p class="mt"><span class="green">Gear</span> can be equipped (max 3) for permanent bonuses.
+           <span class="amber">Titles</span> are cosmetic. Higher-tier targets drop better items.
+           Hunt that <span style="color:#ffaa00">Legendary</span>!</p>`,
+  },
+  prestige: {
+    title: "// IDENTITY & HEAT",
+    html: `<p><span class="amber">Heat</span> rises when you hack. At <span class="red">100%</span> the police raid you and you lose 25% of your credits.
+           Use <kbd>Lay Low</kbd> to cool down.</p>
+           <p class="mt"><span class="green">Burn Identity</span> (prestige) resets your level & scripts but grants a
+           <span class="amber">permanent multiplier</span>. You keep reputation, research and cleared targets.</p>`,
+  },
+};
+
+function maybeShowHint(tab) {
+  const s = G.state;
+  if (!s || !HINTS[tab]) return;
+  const seen = s.seen_hints || [];
+  if (seen.includes(tab)) return;
+  const box = $("hint-" + tab);
+  if (!box) return;
+  const h = HINTS[tab];
+  box.innerHTML = `<h3>${h.title}</h3>${h.html}
+    <button class="btn small hint-dismiss" onclick="dismissHint('${tab}')">Got it</button>`;
+  box.classList.remove("hidden");
+}
+
+async function dismissHint(tab) {
+  const box = $("hint-" + tab);
+  if (box) box.classList.add("hidden");
+  if (G.state) {
+    G.state.seen_hints = G.state.seen_hints || [];
+    if (!G.state.seen_hints.includes(tab)) G.state.seen_hints.push(tab);
+  }
+  try { await api("/api/hints/seen", "POST", { hint_id: tab }); } catch (e) {}
+}
+
 // ---------- state ------------------------------------------------------------
 
 async function refreshState() {
@@ -79,6 +157,18 @@ async function refreshState() {
     const data = await api("/api/state");
     const gains = data.gains || { elapsed: 0, credits: 0, data: 0 };
     G.state = data;
+
+    // random idle event notification
+    if (gains.event && !G.firstLoad) {
+      toast(`⚡ ${gains.event.msg}`, gains.event.kind !== "good");
+    }
+    // achievement notifications (from any action response)
+    if (data.achievements_unlocked) {
+      data.achievements_unlocked.forEach(a => {
+        toast(`🏆 Achievement: ${a.name}`, false);
+      });
+    }
+
     if (G.firstLoad) {
       G.firstLoad = false;
       if (gains.elapsed > 120 && (gains.credits > 1 || gains.data > 1)) {
@@ -112,7 +202,9 @@ function render() {
   if (!s) return;
   const r = s.resources;
 
-  $("whoami").textContent = s.user.username + (s.user.is_admin ? " (admin)" : "");
+  $("whoami").innerHTML = esc(s.user.username) +
+    (s.user.title ? `<span class="player-title">«${esc(s.user.title)}»</span>` : "") +
+    (s.user.is_admin ? ' <span class="dim small">(admin)</span>' : "");
   $("admin-link").classList.toggle("hidden", !s.user.is_admin);
 
   $("res-credits").textContent = fmt(r.credits);
@@ -132,7 +224,6 @@ function render() {
 
   // hack tab visibility
   const hackActive = s.hack && s.hack.status === "active";
-  const hackFinished = s.hack && s.hack.status !== "active";
   $("tabbtn-hack").classList.toggle("hidden", !s.hack);
   $("hack-badge").classList.toggle("hidden", !hackActive);
 
@@ -141,7 +232,17 @@ function render() {
   if (G.currentTab === "hack") renderHack();
   if (G.currentTab === "scripts") renderScripts();
   if (G.currentTab === "skills") renderSkills();
+  if (G.currentTab === "loot") renderLoot();
   if (G.currentTab === "prestige") renderPrestige();
+
+  // loot tab badge: show inventory count
+  const invCount = (s.inventory || []).length;
+  const lootBadge = $("loot-badge");
+  if (lootBadge) {
+    lootBadge.textContent = invCount;
+    lootBadge.classList.toggle("hidden", invCount === 0);
+    lootBadge.style.background = "var(--blue)";
+  }
 }
 
 function renderDashboard() {
@@ -166,8 +267,7 @@ function renderDashboard() {
     const t = new Date(e.t * 1000);
     const ts = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
     return `<div class="${e.kind}"><span class="time">${ts}</span>${esc(e.msg)}</div>`;
-  }).join("");
-  $("event-log").innerHTML = log || '<div class="dim">No events yet. Go hack something.</div>';
+  }).join("");  $("event-log").innerHTML = log || '<div class="dim">No events yet. Go hack something.</div>';
 }
 
 // ---------- targets -------------------------------------------------------------
@@ -267,13 +367,47 @@ function renderHack() {
     const title = h.status === "won" ? "🔓 ACCESS GRANTED"
       : h.status === "lost" ? "🚨 BUSTED" : "⚡ DISCONNECTED";
     const cls = h.status === "won" ? "green" : h.status === "lost" ? "red" : "amber";
+
+    // rarity drop reveal
+    let dropHtml = "";
+    if (h.drop) {
+      const d = h.drop;
+      const rc = RARITY_COLORS[d.rarity] || "#9aa89a";
+      const cacheMsg = d.cache_gained
+        ? Object.entries(d.cache_gained).map(([k, v]) => `+${fmt(v)} ${k}`).join(", ")
+        : "";
+      dropHtml = `
+        <div class="drop-reveal rarity-${d.rarity}" style="--rc:${rc}">
+          <div class="drop-rarity">${d.rarity} drop!</div>
+          <div class="drop-icon">${d.icon}</div>
+          <div class="drop-name">${esc(d.name)}</div>
+          <div class="drop-desc">${esc(d.desc)}</div>
+          ${cacheMsg ? `<div class="small green mt">${cacheMsg}</div>` : ""}
+          ${d.kind === "gear" ? '<div class="small dim mt">→ Equip it in the Loot tab</div>' : ""}
+        </div>`;
+    }
+
+    // achievements unlocked during this hack
+    let achHtml = "";
+    if (h.achievements_unlocked && h.achievements_unlocked.length) {
+      achHtml = h.achievements_unlocked.map(a => `
+        <div class="drop-reveal" style="--rc:var(--amber)">
+          <div class="drop-icon">${a.icon}</div>
+          <div class="drop-name" style="color:var(--amber)">🏆 ${esc(a.name)}</div>
+          <div class="drop-desc">${esc(a.desc)}</div>
+          <div class="small amber mt">${rewardText(a.reward)}</div>
+        </div>`).join("");
+    }
+
     resultHtml = `
       <div class="center mt">
         <p class="${cls}" style="font-size:1.15rem;font-weight:bold">${title}</p>
         ${h.loss_reason ? `<p class="dim small">${esc(h.loss_reason)}</p>` : ""}
         ${lootLines.length ? `<p class="mt">${lootLines.join(" · ")}</p>` : ""}
-        <button class="btn primary block mt" onclick="closeHack()">Continue</button>
-      </div>`;
+      </div>
+      ${dropHtml}
+      ${achHtml}
+      <button class="btn primary block mt" onclick="closeHack()">Continue</button>`;
   }
 
   const actionsHtml = h.status === "active" ? `
@@ -476,6 +610,132 @@ async function research(actionId) {
   }
 }
 
+// ---------- loot / inventory / achievements -------------------------------------
+
+const RARITY_COLORS = {
+  common: "#9aa89a", uncommon: "#33ff66", rare: "#55aaff",
+  epic: "#cc66ff", legendary: "#ffaa00",
+};
+
+function effectSummary(effect) {
+  const parts = [];
+  const pct = (v) => `${v >= 0 ? "+" : ""}${Math.round(v * 100)}%`;
+  if (effect.loot_mult) parts.push(`${pct(effect.loot_mult)} loot`);
+  if (effect.idle_mult) parts.push(`${pct(effect.idle_mult)} idle output`);
+  if (effect.damage_mult) parts.push(`${pct(effect.damage_mult)} exploit damage`);
+  if (effect.trace_mult) parts.push(`${pct(effect.trace_mult)} trace gain`);
+  if (effect.crit_chance) parts.push(`${pct(effect.crit_chance)} crit chance`);
+  if (effect.credits_mult_perm) parts.push(`${pct(effect.credits_mult_perm)} hack credits`);
+  if (effect.data_mult_perm) parts.push(`${pct(effect.data_mult_perm)} data`);
+  if (effect.all_mult) parts.push(`${pct(effect.all_mult)} ALL output`);
+  return parts.join(", ");
+}
+
+async function renderLoot() {
+  const s = G.state;
+  let data;
+  try { data = await api("/api/inventory"); } catch (e) { return; }
+  const inv = data.items || [];
+
+  $("inv-count").textContent = `${inv.length} item${inv.length === 1 ? "" : "s"}`;
+  $("inv-equipped").textContent = `${data.equipped_count}/${data.max_equipped}`;
+
+  // inventory
+  const gear = inv.filter(i => i.kind === "gear");
+  const titles = inv.filter(i => i.kind === "title");
+  const caches = inv.filter(i => i.kind === "cache");
+
+  let html = "";
+  if (inv.length === 0) {
+    html = '<p class="dim small">No items yet. Win hacks to find loot — higher-tier targets drop better rarities.</p>';
+  }
+  const itemCard = (i) => `
+    <div class="card rarity-card rarity-${i.rarity} inv-item ${i.equipped ? "equipped" : ""}">
+      <div class="row">
+        <div class="title"><span class="icon">${i.icon}</span><span class="rname">${esc(i.name)}</span>
+          <span class="rarity-tag">${i.rarity}</span>
+          ${i.equipped ? '<span class="equipped-badge">· equipped</span>' : ""}
+        </div>
+      </div>
+      <div class="desc">${esc(i.desc)}</div>
+      ${i.kind === "gear" ? `<div class="small" style="color:${RARITY_COLORS[i.rarity]}">${esc(effectSummary(i.effect))}</div>` : ""}
+      ${i.kind === "gear" ? `
+        <div class="row mt">
+          <button class="btn small ${i.equipped ? "danger" : "primary"}" onclick="equipItem('${i.uid}')">
+            ${i.equipped ? "Unequip" : "Equip"}
+          </button>
+        </div>` : ""}
+      ${i.kind === "title" ? `
+        <div class="row mt">
+          <button class="btn small" onclick="setTitle('${esc(i.effect.title)}')"
+            ${s.user.title === i.effect.title ? "disabled" : ""}>
+            ${s.user.title === i.effect.title ? "Active" : "Wear title"}
+          </button>
+        </div>` : ""}
+    </div>`;
+
+  if (gear.length) html += `<h3 class="small dim mb">// GEAR</h3><div class="inv-grid">${gear.map(itemCard).join("")}</div>`;
+  if (titles.length) html += `<h3 class="small dim mb mt">// TITLE ITEMS</h3><div class="inv-grid">${titles.map(itemCard).join("")}</div>`;
+  if (caches.length) html += `<p class="small dim mt">${caches.length} cache item${caches.length === 1 ? "" : "s"} already claimed (instant bonuses).</p>`;
+  $("inventory-list").innerHTML = html;
+
+  // titles row
+  const ownedTitles = data.titles || [];
+  $("titles-list").innerHTML = ownedTitles.length === 0
+    ? '<p class="dim">No titles yet. Rare+ drops can contain titles.</p>'
+    : `<div class="flex">
+        <button class="btn small ${!data.active_title ? "primary" : ""}" onclick="setTitle(null)">None</button>
+        ${ownedTitles.map(t => `
+          <button class="btn small ${data.active_title === t ? "primary" : ""}"
+            onclick="setTitle('${esc(t)}')">${esc(t)}</button>`).join("")}
+      </div>`;
+
+  // achievements
+  let ach;
+  try { ach = await api("/api/achievements"); } catch (e) { return; }
+  const list = ach.achievements || [];
+  const unlockedCount = list.filter(a => a.unlocked).length;
+  $("ach-count").textContent = `${unlockedCount}/${list.length}`;
+  $("achievements-list").innerHTML = list.map(a => `
+    <div class="ach-row ${a.unlocked ? "unlocked" : "locked"}">
+      <div class="aicon">${a.unlocked ? a.icon : "🔒"}</div>
+      <div style="flex:1">
+        <div class="aname">${esc(a.name)}</div>
+        <div class="adesc">${esc(a.desc)}</div>
+        <div class="areward">${rewardText(a.reward)}</div>
+      </div>
+    </div>`).join("");
+}
+
+function rewardText(reward) {
+  if (!reward) return "";
+  const parts = [];
+  if (reward.credits) parts.push(`${fmt(reward.credits)} credits`);
+  if (reward.data) parts.push(`${fmt(reward.data)} data`);
+  if (reward.skill_points) parts.push(`${reward.skill_points} SP`);
+  return parts.length ? "Reward: " + parts.join(", ") : "";
+}
+
+async function equipItem(uid) {
+  try {
+    const data = await api("/api/inventory/equip", "POST", { uid });
+    if (data.state) G.state = data.state;
+    render();
+    if (data.ok) toast(data.equipped ? `${data.item} equipped.` : `${data.item} unequipped.`);
+    else toast(data.error || "Failed.", true);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function setTitle(title) {
+  try {
+    const data = await api("/api/inventory/title", "POST", { title });
+    if (data.state) G.state = data.state;
+    render();
+    if (data.ok) toast(title ? `Title set: ${title}` : "Title cleared.");
+    else toast(data.error || "Failed.", true);
+  } catch (e) { toast(e.message, true); }
+}
+
 // ---------- prestige / identity ----------------------------------------------------------
 
 function renderPrestige() {
@@ -572,7 +832,9 @@ function switchTab(name) {
   if (name === "hack") renderHack();
   if (name === "scripts") renderScripts();
   if (name === "skills") renderSkills();
+  if (name === "loot") renderLoot();
   if (name === "prestige") renderPrestige();
+  maybeShowHint(name);
 }
 
 // ---------- boot -----------------------------------------------------------------------------

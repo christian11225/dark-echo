@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from . import database as db
 from . import auth as auth_mod
 from .game import state as st
-from .game import engine, hack
+from .game import engine, hack, loot as loot_mod, achievements as ach_mod
 from .game.content import (SCRIPTS, SKILLS, BRANCHES, ALL_ACTIONS,
                            available_targets, xp_for_level)
 
@@ -101,12 +101,16 @@ def with_state(user_id: int, fn):
     gains = engine.tick(state, now)
 
     result = fn(state)
+    # achievements can unlock from any state change
+    new_achievements = ach_mod.check_achievements(state)
     db.save_game_state(user_id, state)
     if isinstance(result, tuple):
         payload, extra = result
     else:
         payload, extra = result, {}
     payload.setdefault("gains", gains)
+    if new_achievements:
+        payload["achievements_unlocked"] = new_achievements
     payload.update(extra)
     return payload
 
@@ -116,7 +120,8 @@ def public_state(state: dict, user: dict) -> dict:
     out = engine.script_output(state)
     xp_need = xp_for_level(state["level"])
     return {
-        "user": {"username": user["username"], "is_admin": bool(user["is_admin"])},
+        "user": {"username": user["username"], "is_admin": bool(user["is_admin"]),
+                 "title": state.get("active_title")},
         "resources": {
             "credits": int(state["credits"]),
             "data": int(state["data"]),
@@ -136,6 +141,10 @@ def public_state(state: dict, user: dict) -> dict:
         "prestige_gain": engine.prestige_gain(state),
         "can_prestige": engine.can_prestige(state),
         "scripts": state.get("scripts", {}),
+        "inventory": state.get("inventory", []),
+        "achievements": state.get("achievements", []),
+        "seen_hints": state.get("seen_hints", []),
+        "max_equipped": loot_mod.MAX_EQUIPPED,
         "stats": {
             "total_earned": int(state.get("total_earned", 0.0)),
             "hacks_won": state.get("hacks_won", 0),
@@ -355,6 +364,75 @@ def api_hack_abandon(user: dict = Depends(current_user)):
     def fn(s):
         hack.abandon_hack(s)
         return {"ok": True}, {"state": public_state(s, user)}
+    return with_state(user["id"], fn)
+
+
+# --- inventory / loot API -------------------------------------------------------
+
+@app.get("/api/inventory")
+def api_inventory(user: dict = Depends(current_user)):
+    state = db.load_game_state(user["id"]) or st.default_state()
+    state = st.migrate(state)
+    inv = state.get("inventory", [])
+    equipped = sum(1 for i in inv if i.get("kind") == "gear" and i.get("equipped"))
+    return {
+        "items": sorted(inv, key=lambda i: (i.get("equipped", False), i["rarity"]), reverse=True),
+        "equipped_count": equipped,
+        "max_equipped": loot_mod.MAX_EQUIPPED,
+        "titles": loot_mod.owned_titles(state),
+        "active_title": state.get("active_title"),
+        "rarities": loot_mod.RARITIES,
+    }
+
+
+class EquipBody(BaseModel):
+    uid: str
+
+
+@app.post("/api/inventory/equip")
+def api_equip(body: EquipBody, user: dict = Depends(current_user)):
+    def fn(s):
+        result = loot_mod.equip_item(s, body.uid)
+        return result, {"state": public_state(s, user)}
+    return with_state(user["id"], fn)
+
+
+class TitleBody(BaseModel):
+    title: str | None = None
+
+
+@app.post("/api/inventory/title")
+def api_set_title(body: TitleBody, user: dict = Depends(current_user)):
+    def fn(s):
+        if body.title and body.title not in loot_mod.owned_titles(s):
+            return {"ok": False, "error": "Title not owned."}
+        result = loot_mod.set_title(s, body.title)
+        return result, {"state": public_state(s, user)}
+    return with_state(user["id"], fn)
+
+
+# --- achievements API -------------------------------------------------------------
+
+@app.get("/api/achievements")
+def api_achievements(user: dict = Depends(current_user)):
+    state = db.load_game_state(user["id"]) or st.default_state()
+    state = st.migrate(state)
+    return {"achievements": ach_mod.achievement_view(state)}
+
+
+# --- hints / onboarding API ---------------------------------------------------------
+
+class HintBody(BaseModel):
+    hint_id: str
+
+
+@app.post("/api/hints/seen")
+def api_hint_seen(body: HintBody, user: dict = Depends(current_user)):
+    def fn(s):
+        seen = s.setdefault("seen_hints", [])
+        if body.hint_id not in seen:
+            seen.append(body.hint_id)
+        return {"ok": True}
     return with_state(user["id"], fn)
 
 
