@@ -23,6 +23,10 @@ async function api(path, method = "GET", body = null) {
     window.location.href = "/login";
     throw new Error("unauthorized");
   }
+  if (resp.status === 403 && resp.headers.get("X-Setup-Required")) {
+    window.location.href = "/setup";
+    throw new Error("setup required");
+  }
   let data = {};
   try { data = await resp.json(); } catch (e) { /* non-json */ }
   if (!resp.ok) {

@@ -64,8 +64,53 @@ def init_db():
             state TEXT NOT NULL,
             updated_at INTEGER NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS password_resets (
+            token TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            created_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            used INTEGER NOT NULL DEFAULT 0
+        );
     """)
+    # --- migrations: add new columns to existing users table ---
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+    migrations = [
+        ("email", "TEXT NOT NULL DEFAULT ''"),
+        ("totp_secret", "TEXT NOT NULL DEFAULT ''"),
+        ("totp_enabled", "INTEGER NOT NULL DEFAULT 0"),
+        ("must_change_password", "INTEGER NOT NULL DEFAULT 0"),
+        ("must_setup_totp", "INTEGER NOT NULL DEFAULT 0"),
+        ("last_totp_step", "INTEGER NOT NULL DEFAULT -1"),
+    ]
+    for name, ddl in migrations:
+        if name not in cols:
+            conn.execute(f"ALTER TABLE users ADD COLUMN {name} {ddl}")
     conn.commit()
+
+
+# --- settings (SMTP etc., stored in DB — never in git) ---------------------------
+
+def get_setting(key: str, default: str = "") -> str:
+    row = _connect().execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone()
+    return row["value"] if row else default
+
+
+def set_setting(key: str, value: str):
+    conn = _connect()
+    conn.execute(
+        "INSERT INTO settings (key, value) VALUES (?,?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (key, value))
+    conn.commit()
+
+
+def get_all_settings() -> dict:
+    rows = _connect().execute("SELECT key, value FROM settings").fetchall()
+    return {r["key"]: r["value"] for r in rows}
 
 
 # --- password hashing ----------------------------------------------------------
@@ -89,13 +134,23 @@ def verify_password(password: str, stored: str) -> bool:
 
 # --- users ----------------------------------------------------------------------
 
-def create_user(username: str, password: str, is_admin: bool = False) -> dict:
+def create_user(username: str, password: str, is_admin: bool = False,
+                email: str = "", must_change_password: bool = False) -> dict:
     conn = _connect()
     cur = conn.execute(
-        "INSERT INTO users (username, password_hash, is_admin, created_at) VALUES (?,?,?,?)",
-        (username, hash_password(password), int(is_admin), int(time.time())))
+        "INSERT INTO users (username, password_hash, is_admin, created_at, email, must_change_password, must_setup_totp) "
+        "VALUES (?,?,?,?,?,?,?)",
+        (username, hash_password(password), int(is_admin), int(time.time()),
+         email, int(must_change_password), int(must_change_password)))
     conn.commit()
-    return {"id": cur.lastrowid, "username": username, "is_admin": is_admin}
+    return {"id": cur.lastrowid, "username": username, "is_admin": is_admin,
+            "email": email, "must_change_password": must_change_password}
+
+
+def generate_random_password(length: int = 14) -> str:
+    """Generate a readable random password (avoids ambiguous chars)."""
+    alphabet = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789!@#$%"
+    return "".join(secrets.choice(alphabet) for _ in range(length))
 
 
 def get_user_by_username(username: str) -> dict | None:
@@ -110,8 +165,61 @@ def get_user_by_id(user_id: int) -> dict | None:
 
 def list_users() -> list[dict]:
     rows = _connect().execute(
-        "SELECT id, username, is_admin, created_at FROM users ORDER BY id").fetchall()
+        "SELECT id, username, is_admin, created_at, email, totp_enabled, must_change_password "
+        "FROM users ORDER BY id").fetchall()
     return [dict(r) for r in rows]
+
+
+def set_email(user_id: int, email: str):
+    conn = _connect()
+    conn.execute("UPDATE users SET email = ? WHERE id = ?", (email, user_id))
+    conn.commit()
+
+
+def get_user_by_email(email: str) -> dict | None:
+    row = _connect().execute("SELECT * FROM users WHERE email = ? AND email != ''", (email,)).fetchone()
+    return dict(row) if row else None
+
+
+def set_totp_secret(user_id: int, secret: str, enabled: bool = True):
+    conn = _connect()
+    conn.execute("UPDATE users SET totp_secret = ?, totp_enabled = ? WHERE id = ?",
+                 (secret, int(enabled), user_id))
+    conn.commit()
+
+
+def clear_totp(user_id: int):
+    conn = _connect()
+    conn.execute("UPDATE users SET totp_secret = '', totp_enabled = 0, last_totp_step = -1 WHERE id = ?",
+                 (user_id,))
+    conn.commit()
+
+
+def set_must_change_password(user_id: int, value: bool):
+    conn = _connect()
+    conn.execute("UPDATE users SET must_change_password = ? WHERE id = ?",
+                 (int(value), user_id))
+    conn.commit()
+
+
+def set_must_setup_totp(user_id: int, value: bool):
+    conn = _connect()
+    conn.execute("UPDATE users SET must_setup_totp = ? WHERE id = ?",
+                 (int(value), user_id))
+    conn.commit()
+
+
+def update_totp_step(user_id: int, step: int):
+    conn = _connect()
+    conn.execute("UPDATE users SET last_totp_step = ? WHERE id = ?", (step, user_id))
+    conn.commit()
+
+
+def reset_game_state(user_id: int):
+    """Reset a player's game progress to a fresh level-1 state."""
+    conn = _connect()
+    conn.execute("DELETE FROM game_states WHERE user_id = ?", (user_id,))
+    conn.commit()
 
 
 def delete_user(user_id: int):
@@ -128,10 +236,43 @@ def set_admin(user_id: int, is_admin: bool):
     conn.commit()
 
 
-def update_password(user_id: int, new_password: str):
+def update_password(user_id: int, new_password: str, clear_must_change: bool = True):
     conn = _connect()
     conn.execute("UPDATE users SET password_hash = ? WHERE id = ?",
                  (hash_password(new_password), user_id))
+    if clear_must_change:
+        conn.execute("UPDATE users SET must_change_password = 0 WHERE id = ?", (user_id,))
+    conn.commit()
+
+
+# --- password reset tokens ---------------------------------------------------------
+
+RESET_TOKEN_TTL = 3600  # 1 hour
+
+
+def create_reset_token(user_id: int) -> str:
+    token = secrets.token_urlsafe(32)
+    now = int(time.time())
+    conn = _connect()
+    # invalidate any outstanding tokens for this user
+    conn.execute("UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0", (user_id,))
+    conn.execute(
+        "INSERT INTO password_resets (token, user_id, created_at, expires_at) VALUES (?,?,?,?)",
+        (token, user_id, now, now + RESET_TOKEN_TTL))
+    conn.commit()
+    return token
+
+
+def get_reset_token(token: str) -> dict | None:
+    row = _connect().execute(
+        "SELECT * FROM password_resets WHERE token = ? AND used = 0 AND expires_at > ?",
+        (token, int(time.time()))).fetchone()
+    return dict(row) if row else None
+
+
+def use_reset_token(token: str):
+    conn = _connect()
+    conn.execute("UPDATE password_resets SET used = 1 WHERE token = ?", (token,))
     conn.commit()
 
 

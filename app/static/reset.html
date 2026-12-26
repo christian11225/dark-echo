@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Dark Echo — Choose a new password</title>
+<link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+<div class="login-wrap">
+  <div class="login-box">
+    <h1>NEW CREDENTIALS</h1>
+    <div class="subtitle">// choose a new password, operator</div>
+
+    <div id="reset-done" class="hidden">
+      <p class="small" style="line-height:1.7">
+        Your password has been updated<span id="totp-reset-note"></span>.
+        You can now log in with your new credentials.
+      </p>
+      <a href="/login" class="btn primary block mt">&gt; To login</a>
+    </div>
+
+    <form id="reset-form">
+      <label for="new-password">New password <span class="dim">(min 8 chars)</span></label>
+      <input type="password" id="new-password" autocomplete="new-password" required minlength="8" placeholder="••••••••">
+      <label for="new-password2">Repeat password</label>
+      <input type="password" id="new-password2" autocomplete="new-password" required minlength="8" placeholder="••••••••">
+
+      <label style="display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:0.85rem;color:var(--text);margin-top:14px">
+        <input type="checkbox" id="reset-totp" style="width:auto;min-height:auto">
+        Also reset my authenticator (2FA) — I'll set it up again at next login
+      </label>
+
+      <div class="form-error" id="reset-error"></div>
+      <button type="submit" class="btn primary block mt" id="reset-btn">&gt; Set new password</button>
+    </form>
+  </div>
+</div>
+
+<script>
+const token = new URLSearchParams(window.location.search).get('token') || '';
+
+document.getElementById('reset-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const err = document.getElementById('reset-error');
+  const btn = document.getElementById('reset-btn');
+  err.textContent = '';
+  const pw1 = document.getElementById('new-password').value;
+  const pw2 = document.getElementById('new-password2').value;
+  if (pw1 !== pw2) { err.textContent = 'Passwords do not match.'; return; }
+  if (!token) { err.textContent = 'Missing reset token. Use the link from your email.'; return; }
+
+  btn.disabled = true;
+  btn.textContent = '> Saving…';
+  const resetTotp = document.getElementById('reset-totp').checked;
+  try {
+    const resp = await fetch('/api/reset', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ token, new_password: pw1, reset_totp: resetTotp }),
+    });
+    const data = await resp.json();
+    if (resp.ok) {
+      document.getElementById('reset-form').classList.add('hidden');
+      document.getElementById('reset-done').classList.remove('hidden');
+      if (resetTotp) document.getElementById('totp-reset-note').textContent = ' and your authenticator was reset';
+      return;
+    }
+    err.textContent = data.detail || 'Reset failed.';
+  } catch (ex) {
+    err.textContent = 'Network error.';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '> Set new password';
+  }
+});
+</script>
+</body>
+</html>

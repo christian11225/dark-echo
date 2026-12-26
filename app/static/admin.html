@@ -27,12 +27,17 @@
     <form id="create-form">
       <label for="new-username">Username</label>
       <input type="text" id="new-username" required minlength="3" placeholder="new_operator">
-      <label for="new-password">Password <span class="dim">(min 8 chars)</span></label>
-      <input type="password" id="new-password" required minlength="8" placeholder="••••••••">
+      <label for="new-email">Email <span class="dim">(optional — the player confirms it at first login)</span></label>
+      <input type="email" id="new-email" placeholder="operator@example.com">
+      <label for="new-password">Password <span class="dim">(leave empty to generate a random one)</span></label>
+      <input type="password" id="new-password" placeholder="Leave empty = random">
       <label style="display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:0.85rem;color:var(--text)">
         <input type="checkbox" id="new-admin" style="width:auto;min-height:auto">
         Grant admin rights
       </label>
+      <p class="dim small" style="margin-top:8px;line-height:1.5">
+        The player must choose their own password, confirm their email and set up an authenticator (2FA) at first login.
+      </p>
       <div class="form-error" id="create-error"></div>
       <div class="form-ok" id="create-ok"></div>
       <button type="submit" class="btn primary block mt">+ Create account</button>
@@ -44,11 +49,46 @@
     <div style="overflow-x:auto">
       <table class="admin">
         <thead>
-          <tr><th>ID</th><th>Username</th><th>Level</th><th>Credits</th><th>Role</th><th>Actions</th></tr>
+          <tr><th>ID</th><th>Username</th><th>Email</th><th>Level</th><th>Credits</th><th>2FA</th><th>Role</th><th>Actions</th></tr>
         </thead>
         <tbody id="users-tbody"></tbody>
       </table>
     </div>
+    <p class="dim small" style="margin-top:8px">
+      🔑 new random password · 📱 reset 2FA · 🔄 reset game to level 1 · ⬆⬇ admin rights · ✕ delete
+    </p>
+  </div>
+
+  <div class="panel">
+    <h2>// SMTP SETTINGS <span class="dim">— used for password-reset emails</span></h2>
+    <form id="smtp-form">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div>
+          <label for="smtp-host">SMTP host</label>
+          <input type="text" id="smtp-host" placeholder="smtp.example.com">
+        </div>
+        <div>
+          <label for="smtp-port">Port</label>
+          <input type="number" id="smtp-port" placeholder="587">
+        </div>
+        <div>
+          <label for="smtp-user">Username</label>
+          <input type="text" id="smtp-user" placeholder="smtp user">
+        </div>
+        <div>
+          <label for="smtp-pass">Password <span class="dim">(leave empty to keep)</span></label>
+          <input type="password" id="smtp-pass" placeholder="••••••••">
+        </div>
+      </div>
+      <label for="smtp-from" style="margin-top:10px">From address</label>
+      <input type="text" id="smtp-from" placeholder="dark-echo@example.com">
+      <div class="form-error" id="smtp-error"></div>
+      <div class="form-ok" id="smtp-ok"></div>
+      <div class="flex mt" style="gap:8px">
+        <button type="submit" class="btn primary">Save SMTP settings</button>
+        <button type="button" class="btn" id="smtp-test-btn">Send test email</button>
+      </div>
+    </form>
   </div>
 </div>
 

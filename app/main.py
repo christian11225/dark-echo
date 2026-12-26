@@ -21,6 +21,8 @@ from pydantic import BaseModel
 
 from . import database as db
 from . import auth as auth_mod
+from . import totp as totp_mod
+from . import emailer
 from .game import state as st
 from .game import (engine, hack, loot as loot_mod, achievements as ach_mod,
                    enemies as enemies_mod, defense as defense_mod,
@@ -88,7 +90,15 @@ def current_user(request: Request) -> dict:
     return user
 
 
-def admin_user(user: dict = Depends(current_user)) -> dict:
+def full_user(user: dict = Depends(current_user)) -> dict:
+    """Like current_user, but blocks accounts that must still finish first-login setup."""
+    if user.get("must_change_password") or user.get("must_setup_totp"):
+        raise HTTPException(status_code=403, detail="Complete account setup first.",
+                            headers={"X-Setup-Required": "1"})
+    return user
+
+
+def admin_user(user: dict = Depends(full_user)) -> dict:
     if not user.get("is_admin"):
         raise HTTPException(status_code=403, detail="Admin only.")
     return user
@@ -234,10 +244,8 @@ def public_state(state: dict, user: dict) -> dict:
 
 @app.get("/")
 def root(request: Request):
-    user = db.get_session_user(get_session_token(request))
-    if user:
-        return RedirectResponse("/game")
-    return RedirectResponse("/login")
+    """Landing page — the public face of the game on the domain root."""
+    return FileResponse(os.path.join(STATIC_DIR, "landing.html"))
 
 
 @app.get("/login")
@@ -249,12 +257,24 @@ def login_page(request: Request):
 
 
 @app.get("/game")
-def game_page(user: dict = Depends(current_user)):
+def game_page(request: Request):
+    user = db.get_session_user(get_session_token(request))
+    if not user:
+        return RedirectResponse("/login")
+    if user.get("must_change_password") or user.get("must_setup_totp"):
+        return RedirectResponse("/setup")
     return FileResponse(os.path.join(STATIC_DIR, "index.html"))
 
 
 @app.get("/admin")
-def admin_page(user: dict = Depends(admin_user)):
+def admin_page(request: Request):
+    user = db.get_session_user(get_session_token(request))
+    if not user:
+        return RedirectResponse("/login")
+    if user.get("must_change_password") or user.get("must_setup_totp"):
+        return RedirectResponse("/setup")
+    if not user.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Admin only.")
     return FileResponse(os.path.join(STATIC_DIR, "admin.html"))
 
 
@@ -273,6 +293,7 @@ class LoginBody(BaseModel):
     username: str
     password: str
     turnstile_token: str = ""
+    totp_code: str = ""
 
 
 @app.post("/api/login")
@@ -284,10 +305,156 @@ def api_login(body: LoginBody, request: Request, response: Response):
     user = db.get_user_by_username(body.username.strip())
     if not user or not db.verify_password(body.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Invalid username or password.")
+    # TOTP second factor
+    if user.get("totp_enabled"):
+        if not body.totp_code:
+            return {"ok": False, "totp_required": True}
+        if not totp_mod.verify_code(user, body.totp_code):
+            raise HTTPException(status_code=401, detail="Invalid authenticator code.")
     _clear_login_rate_limit(client_ip)
     token = db.create_session(user["id"])
     set_session_cookie(response, token)
-    return {"ok": True, "username": user["username"], "is_admin": bool(user["is_admin"])}
+    needs_setup = bool(user.get("must_change_password") or user.get("must_setup_totp"))
+    return {"ok": True, "username": user["username"], "is_admin": bool(user["is_admin"]),
+            "setup_required": needs_setup}
+
+
+# --- first-login setup (change password + email + TOTP enrolment) -------------------
+
+@app.get("/setup")
+def setup_page(request: Request):
+    user = db.get_session_user(get_session_token(request))
+    if not user:
+        return RedirectResponse("/login")
+    return FileResponse(os.path.join(STATIC_DIR, "setup.html"))
+
+
+@app.get("/api/setup/info")
+def api_setup_info(user: dict = Depends(current_user)):
+    """Provide a fresh TOTP secret + QR for enrolment during setup."""
+    secret = user.get("totp_secret", "")
+    if not secret or user.get("totp_enabled"):
+        secret = totp_mod.generate_secret()
+        # store as pending (not yet enabled)
+        db.set_totp_secret(user["id"], secret, enabled=False)
+    return {
+        "username": user["username"],
+        "email": user.get("email", ""),
+        "totp_enabled": bool(user.get("totp_enabled")),
+        "must_change_password": bool(user.get("must_change_password")),
+        "totp_secret": secret,
+        "qr_data_uri": totp_mod.qr_code_data_uri(user["username"], secret),
+        "smtp_configured": emailer.is_configured(),
+    }
+
+
+class SetupBody(BaseModel):
+    new_password: str = ""
+    email: str = ""
+    totp_code: str = ""
+
+
+@app.post("/api/setup")
+def api_setup(body: SetupBody, user: dict = Depends(current_user)):
+    errors = []
+    if user.get("must_change_password"):
+        if len(body.new_password) < 8:
+            errors.append("Password must be at least 8 characters.")
+    email = body.email.strip()
+    if not email or "@" not in email or "." not in email.split("@")[-1]:
+        errors.append("A valid email address is required.")
+    secret = user.get("totp_secret", "")
+    if not user.get("totp_enabled"):
+        if not secret:
+            errors.append("No TOTP enrolment in progress. Reload the page.")
+        elif not totp_mod.verify_fresh_secret(secret, body.totp_code):
+            errors.append("Invalid authenticator code. Scan the QR and enter the 6-digit code.")
+    if errors:
+        raise HTTPException(status_code=400, detail=" ".join(errors))
+
+    if user.get("must_change_password"):
+        db.update_password(user["id"], body.new_password, clear_must_change=True)
+    db.set_email(user["id"], email)
+    if not user.get("totp_enabled"):
+        db.set_totp_secret(user["id"], secret, enabled=True)
+        db.update_totp_step(user["id"], -1)
+    db.set_must_setup_totp(user["id"], False)
+    log.info("User %s completed first-login setup.", user["username"])
+    return {"ok": True}
+
+
+# --- forgot / reset password ---------------------------------------------------------
+
+@app.get("/forgot")
+def forgot_page(request: Request):
+    user = db.get_session_user(get_session_token(request))
+    if user:
+        return RedirectResponse("/game")
+    return FileResponse(os.path.join(STATIC_DIR, "forgot.html"))
+
+
+@app.get("/reset")
+def reset_page(request: Request):
+    return FileResponse(os.path.join(STATIC_DIR, "reset.html"))
+
+
+class ForgotBody(BaseModel):
+    email: str
+    turnstile_token: str = ""
+
+
+@app.post("/api/forgot")
+def api_forgot(body: ForgotBody, request: Request):
+    client_ip = get_client_ip(request)
+    _check_login_rate_limit(client_ip)
+    if not auth_mod.verify_turnstile(body.turnstile_token, client_ip):
+        raise HTTPException(status_code=400, detail="Turnstile verification failed.")
+    email = body.email.strip()
+    user = db.get_user_by_email(email)
+    if user:
+        token = db.create_reset_token(user["id"])
+        # Build the reset link from the Host header (works on any domain/alias).
+        host = request.headers.get("host", "")
+        scheme = "https" if request.headers.get("x-forwarded-proto", "https") == "https" else "http"
+        link = f"{scheme}://{host}/reset?token={token}"
+        ok, msg = emailer.send_email(
+            email,
+            "Dark Echo — password reset",
+            f"Hello operator {user['username']},\n\n"
+            f"A password reset was requested for your Dark Echo account.\n\n"
+            f"Reset link (valid 1 hour):\n{link}\n\n"
+            f"If you did not request this, you can ignore this email.\n\n"
+            f"— Dark Echo")
+        if not ok:
+            log.error("Failed to send reset email to %s: %s", email, msg)
+    # Always return ok to prevent account enumeration.
+    return {"ok": True, "message": "If that email is registered, a reset link is on its way."}
+
+
+class ResetBody(BaseModel):
+    token: str
+    new_password: str
+    reset_totp: bool = False
+
+
+@app.post("/api/reset")
+def api_reset(body: ResetBody):
+    if len(body.new_password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters.")
+    row = db.get_reset_token(body.token)
+    if not row:
+        raise HTTPException(status_code=400, detail="Reset link is invalid or expired.")
+    db.update_password(row["user_id"], body.new_password, clear_must_change=True)
+    if body.reset_totp:
+        db.clear_totp(row["user_id"])
+    db.use_reset_token(body.token)
+    # kill existing sessions so the old password/sessions can't be reused
+    conn = db._connect()
+    conn.execute("DELETE FROM sessions WHERE user_id = ?", (row["user_id"],))
+    conn.commit()
+    log.info("Password reset completed for user id %d (totp_reset=%s)",
+             row["user_id"], body.reset_totp)
+    return {"ok": True}
 
 
 @app.post("/api/logout")
@@ -305,12 +472,12 @@ def api_me(user: dict = Depends(current_user)):
 # --- game API ------------------------------------------------------------------------
 
 @app.get("/api/state")
-def api_state(user: dict = Depends(current_user)):
+def api_state(user: dict = Depends(full_user)):
     return with_state(user["id"], lambda s: public_state(s, user))
 
 
 @app.get("/api/content")
-def api_content(user: dict = Depends(current_user)):
+def api_content(user: dict = Depends(full_user)):
     """Static content + per-player unlock status, for building the UI."""
     state = db.load_game_state(user["id"]) or st.default_state()
     return {
@@ -335,7 +502,7 @@ class BuyBody(BaseModel):
 
 
 @app.post("/api/script/buy")
-def api_buy_script(body: BuyBody, user: dict = Depends(current_user)):
+def api_buy_script(body: BuyBody, user: dict = Depends(full_user)):
     def fn(s):
         result = engine.buy_script(s, body.script_id, body.amount)
         return result, {"state": public_state(s, user)}
@@ -347,7 +514,7 @@ class ResearchBody(BaseModel):
 
 
 @app.post("/api/research")
-def api_research(body: ResearchBody, user: dict = Depends(current_user)):
+def api_research(body: ResearchBody, user: dict = Depends(full_user)):
     def fn(s):
         result = engine.research_action(s, body.action_id)
         return result, {"state": public_state(s, user)}
@@ -359,7 +526,7 @@ class SkillBody(BaseModel):
 
 
 @app.post("/api/skill/upgrade")
-def api_skill(body: SkillBody, user: dict = Depends(current_user)):
+def api_skill(body: SkillBody, user: dict = Depends(full_user)):
     def fn(s):
         result = engine.upgrade_skill(s, body.skill_id)
         return result, {"state": public_state(s, user)}
@@ -367,7 +534,7 @@ def api_skill(body: SkillBody, user: dict = Depends(current_user)):
 
 
 @app.post("/api/laylow")
-def api_laylow(user: dict = Depends(current_user)):
+def api_laylow(user: dict = Depends(full_user)):
     def fn(s):
         result = engine.lay_low(s)
         return result, {"state": public_state(s, user)}
@@ -375,7 +542,7 @@ def api_laylow(user: dict = Depends(current_user)):
 
 
 @app.post("/api/prestige")
-def api_prestige(user: dict = Depends(current_user)):
+def api_prestige(user: dict = Depends(full_user)):
     # do_prestige replaces the whole state, so handle it outside with_state.
     state = db.load_game_state(user["id"]) or st.default_state()
     state = st.migrate(state)
@@ -388,7 +555,7 @@ def api_prestige(user: dict = Depends(current_user)):
 
 
 @app.get("/api/targets")
-def api_targets(user: dict = Depends(current_user)):
+def api_targets(user: dict = Depends(full_user)):
     """Fixed story targets (kept for progression) — the random board is separate."""
     state = db.load_game_state(user["id"]) or st.default_state()
     state = st.migrate(state)
@@ -406,7 +573,7 @@ def _ensure_board(state: dict):
 
 
 @app.get("/api/board")
-def api_board(user: dict = Depends(current_user)):
+def api_board(user: dict = Depends(full_user)):
     def fn(s):
         _ensure_board(s)
         return {
@@ -419,7 +586,7 @@ def api_board(user: dict = Depends(current_user)):
 
 
 @app.post("/api/board/refresh")
-def api_board_refresh(user: dict = Depends(current_user)):
+def api_board_refresh(user: dict = Depends(full_user)):
     def fn(s):
         now = int(time.time())
         last = s.get("board_updated", 0)
@@ -445,7 +612,7 @@ class HackStartBody(BaseModel):
 
 
 @app.post("/api/hack/start")
-def api_hack_start(body: HackStartBody, user: dict = Depends(current_user)):
+def api_hack_start(body: HackStartBody, user: dict = Depends(full_user)):
     def fn(s):
         result = hack.start_hack(s, body.target_id, enemy=body.enemy)
         return result, {"state": public_state(s, user)}
@@ -453,7 +620,7 @@ def api_hack_start(body: HackStartBody, user: dict = Depends(current_user)):
 
 
 @app.get("/api/hack")
-def api_hack_view(user: dict = Depends(current_user)):
+def api_hack_view(user: dict = Depends(full_user)):
     def fn(s):
         return {"hack": hack.get_hack_view(s)}
     return with_state(user["id"], fn)
@@ -464,7 +631,7 @@ class HackActionBody(BaseModel):
 
 
 @app.post("/api/hack/action")
-def api_hack_action(body: HackActionBody, user: dict = Depends(current_user)):
+def api_hack_action(body: HackActionBody, user: dict = Depends(full_user)):
     def fn(s):
         result = hack.perform_action(s, body.action_id)
         return result, {"state": public_state(s, user)}
@@ -472,7 +639,7 @@ def api_hack_action(body: HackActionBody, user: dict = Depends(current_user)):
 
 
 @app.post("/api/hack/endturn")
-def api_hack_endturn(user: dict = Depends(current_user)):
+def api_hack_endturn(user: dict = Depends(full_user)):
     def fn(s):
         result = hack.end_turn(s)
         return result, {"state": public_state(s, user)}
@@ -480,7 +647,7 @@ def api_hack_endturn(user: dict = Depends(current_user)):
 
 
 @app.post("/api/hack/abandon")
-def api_hack_abandon(user: dict = Depends(current_user)):
+def api_hack_abandon(user: dict = Depends(full_user)):
     def fn(s):
         hack.abandon_hack(s)
         return {"ok": True}, {"state": public_state(s, user)}
@@ -490,7 +657,7 @@ def api_hack_abandon(user: dict = Depends(current_user)):
 # --- inventory / loot API -------------------------------------------------------
 
 @app.get("/api/inventory")
-def api_inventory(user: dict = Depends(current_user)):
+def api_inventory(user: dict = Depends(full_user)):
     state = db.load_game_state(user["id"]) or st.default_state()
     state = st.migrate(state)
     inv = state.get("inventory", [])
@@ -510,7 +677,7 @@ class EquipBody(BaseModel):
 
 
 @app.post("/api/inventory/equip")
-def api_equip(body: EquipBody, user: dict = Depends(current_user)):
+def api_equip(body: EquipBody, user: dict = Depends(full_user)):
     def fn(s):
         result = loot_mod.equip_item(s, body.uid)
         return result, {"state": public_state(s, user)}
@@ -522,7 +689,7 @@ class TitleBody(BaseModel):
 
 
 @app.post("/api/inventory/title")
-def api_set_title(body: TitleBody, user: dict = Depends(current_user)):
+def api_set_title(body: TitleBody, user: dict = Depends(full_user)):
     def fn(s):
         if body.title and body.title not in loot_mod.owned_titles(s):
             return {"ok": False, "error": "Title not owned."}
@@ -534,7 +701,7 @@ def api_set_title(body: TitleBody, user: dict = Depends(current_user)):
 # --- leaderboard API -------------------------------------------------------------
 
 @app.get("/api/leaderboard")
-def api_leaderboard(user: dict = Depends(current_user)):
+def api_leaderboard(user: dict = Depends(full_user)):
     """Operator rankings across all accounts."""
     rows = []
     for u in db.list_users():
@@ -558,7 +725,7 @@ def api_leaderboard(user: dict = Depends(current_user)):
 # --- achievements API -------------------------------------------------------------
 
 @app.get("/api/achievements")
-def api_achievements(user: dict = Depends(current_user)):
+def api_achievements(user: dict = Depends(full_user)):
     state = db.load_game_state(user["id"]) or st.default_state()
     state = st.migrate(state)
     return {"achievements": ach_mod.achievement_view(state)}
@@ -571,7 +738,7 @@ class HintBody(BaseModel):
 
 
 @app.post("/api/hints/seen")
-def api_hint_seen(body: HintBody, user: dict = Depends(current_user)):
+def api_hint_seen(body: HintBody, user: dict = Depends(full_user)):
     def fn(s):
         seen = s.setdefault("seen_hints", [])
         if body.hint_id not in seen:
@@ -583,7 +750,7 @@ def api_hint_seen(body: HintBody, user: dict = Depends(current_user)):
 # --- defence API -----------------------------------------------------------------
 
 @app.post("/api/defense/traceback")
-def api_traceback(user: dict = Depends(current_user)):
+def api_traceback(user: dict = Depends(full_user)):
     def fn(s):
         result = defense_mod.do_traceback(s, random)
         return result, {"state": public_state(s, user)}
@@ -593,7 +760,7 @@ def api_traceback(user: dict = Depends(current_user)):
 # --- store API ---------------------------------------------------------------------
 
 @app.get("/api/store")
-def api_store(user: dict = Depends(current_user)):
+def api_store(user: dict = Depends(full_user)):
     state = db.load_game_state(user["id"]) or st.default_state()
     state = st.migrate(state)
     engine.tick(state)
@@ -605,7 +772,7 @@ class StoreBuyBody(BaseModel):
 
 
 @app.post("/api/store/buy")
-def api_store_buy(body: StoreBuyBody, user: dict = Depends(current_user)):
+def api_store_buy(body: StoreBuyBody, user: dict = Depends(full_user)):
     def fn(s):
         result = store_mod.buy_item(s, body.item_id)
         return result, {"state": public_state(s, user)}
@@ -617,7 +784,7 @@ class StoreSellBody(BaseModel):
 
 
 @app.post("/api/store/sell")
-def api_store_sell(body: StoreSellBody, user: dict = Depends(current_user)):
+def api_store_sell(body: StoreSellBody, user: dict = Depends(full_user)):
     def fn(s):
         result = store_mod.sell_item(s, body.uid)
         return result, {"state": public_state(s, user)}
@@ -627,7 +794,7 @@ def api_store_sell(body: StoreSellBody, user: dict = Depends(current_user)):
 # --- codebreaker (bank heist) API ---------------------------------------------------
 
 @app.get("/api/codebreaker")
-def api_codebreaker(user: dict = Depends(current_user)):
+def api_codebreaker(user: dict = Depends(full_user)):
     state = db.load_game_state(user["id"]) or st.default_state()
     state = st.migrate(state)
     return cb_mod.get_view(state)
@@ -638,7 +805,7 @@ class CBStartBody(BaseModel):
 
 
 @app.post("/api/codebreaker/start")
-def api_cb_start(body: CBStartBody, user: dict = Depends(current_user)):
+def api_cb_start(body: CBStartBody, user: dict = Depends(full_user)):
     def fn(s):
         result = cb_mod.start_heist(s, body.tier, random)
         return result, {"state": public_state(s, user)}
@@ -650,7 +817,7 @@ class CBGuessBody(BaseModel):
 
 
 @app.post("/api/codebreaker/guess")
-def api_cb_guess(body: CBGuessBody, user: dict = Depends(current_user)):
+def api_cb_guess(body: CBGuessBody, user: dict = Depends(full_user)):
     def fn(s):
         result = cb_mod.make_guess(s, body.guess)
         return result, {"state": public_state(s, user)}
@@ -658,7 +825,7 @@ def api_cb_guess(body: CBGuessBody, user: dict = Depends(current_user)):
 
 
 @app.post("/api/codebreaker/abandon")
-def api_cb_abandon(user: dict = Depends(current_user)):
+def api_cb_abandon(user: dict = Depends(full_user)):
     def fn(s):
         cb_mod.abandon_heist(s)
         return {"ok": True}, {"state": public_state(s, user)}
@@ -674,12 +841,15 @@ def api_admin_users(user: dict = Depends(admin_user)):
         gs = db.load_game_state(u["id"])
         u["level"] = gs.get("level", 1) if gs else 1
         u["credits"] = int(gs.get("credits", 0)) if gs else 0
+        u["totp_enabled"] = bool(u.get("totp_enabled"))
+        u["must_change_password"] = bool(u.get("must_change_password"))
     return {"users": users}
 
 
 class CreateUserBody(BaseModel):
     username: str
-    password: str
+    password: str = ""           # empty = generate a random one
+    email: str = ""
     is_admin: bool = False
 
 
@@ -688,13 +858,98 @@ def api_admin_create_user(body: CreateUserBody, user: dict = Depends(admin_user)
     username = body.username.strip()
     if len(username) < 3:
         raise HTTPException(status_code=400, detail="Username must be at least 3 characters.")
-    if len(body.password) < 8:
-        raise HTTPException(status_code=400, detail="Password must be at least 8 characters.")
     if db.get_user_by_username(username):
         raise HTTPException(status_code=409, detail="Username already exists.")
-    new_user = db.create_user(username, body.password, body.is_admin)
+    password = body.password or db.generate_random_password()
+    if len(password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters.")
+    # Admin-created accounts must choose their own password + TOTP on first login.
+    new_user = db.create_user(username, password, body.is_admin,
+                              email=body.email.strip(),
+                              must_change_password=True)
     log.info("Admin %s created user %s (admin=%s)", user["username"], username, body.is_admin)
-    return {"ok": True, "user": new_user}
+    return {"ok": True, "user": new_user, "temporary_password": password}
+
+
+@app.post("/api/admin/users/{user_id}/reset-game")
+def api_admin_reset_game(user_id: int, user: dict = Depends(admin_user)):
+    target = db.get_user_by_id(user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found.")
+    db.reset_game_state(user_id)
+    log.info("Admin %s reset game progress for user %s (id %d)",
+             user["username"], target["username"], user_id)
+    return {"ok": True}
+
+
+@app.post("/api/admin/users/{user_id}/reset-password")
+def api_admin_reset_password(user_id: int, user: dict = Depends(admin_user)):
+    target = db.get_user_by_id(user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found.")
+    new_pw = db.generate_random_password()
+    db.update_password(user_id, new_pw, clear_must_change=False)
+    db.set_must_change_password(user_id, True)
+    db.set_must_setup_totp(user_id, True)
+    # kill sessions so the old password stops working immediately
+    conn = db._connect()
+    conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+    conn.commit()
+    log.info("Admin %s reset password for user %s (id %d)",
+             user["username"], target["username"], user_id)
+    return {"ok": True, "temporary_password": new_pw}
+
+
+@app.post("/api/admin/users/{user_id}/reset-totp")
+def api_admin_reset_totp(user_id: int, user: dict = Depends(admin_user)):
+    target = db.get_user_by_id(user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found.")
+    db.clear_totp(user_id)
+    db.set_must_setup_totp(user_id, True)
+    log.info("Admin %s reset TOTP for user %s (id %d)",
+             user["username"], target["username"], user_id)
+    return {"ok": True}
+
+
+# --- admin: SMTP settings -----------------------------------------------------------
+
+SMTP_KEYS = ["smtp_host", "smtp_port", "smtp_user", "smtp_pass", "smtp_from"]
+
+
+@app.get("/api/admin/settings/smtp")
+def api_admin_get_smtp(user: dict = Depends(admin_user)):
+    cfg = emailer.smtp_config()
+    return {"smtp": {
+        "host": cfg["host"], "port": cfg["port"], "user": cfg["user"],
+        "pass": cfg["pass"], "from": cfg["from"],
+    }}
+
+
+class SmtpBody(BaseModel):
+    host: str = ""
+    port: int = 587
+    user: str = ""
+    password: str = ""
+    sender: str = ""
+
+
+@app.post("/api/admin/settings/smtp")
+def api_admin_set_smtp(body: SmtpBody, user: dict = Depends(admin_user)):
+    db.set_setting("smtp_host", body.host.strip())
+    db.set_setting("smtp_port", str(body.port))
+    db.set_setting("smtp_user", body.user.strip())
+    if body.password:
+        db.set_setting("smtp_pass", body.password)
+    db.set_setting("smtp_from", body.sender.strip())
+    log.info("Admin %s updated SMTP settings.", user["username"])
+    return {"ok": True}
+
+
+@app.post("/api/admin/settings/smtp/test")
+def api_admin_test_smtp(user: dict = Depends(admin_user)):
+    ok, msg = emailer.test_connection()
+    return {"ok": ok, "message": msg}
 
 
 @app.delete("/api/admin/users/{user_id}")
@@ -718,7 +973,8 @@ def api_admin_set_password(user_id: int, body: PasswordBody, user: dict = Depend
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters.")
     if not db.get_user_by_id(user_id):
         raise HTTPException(status_code=404, detail="User not found.")
-    db.update_password(user_id, body.password)
+    db.update_password(user_id, body.password, clear_must_change=False)
+    db.set_must_change_password(user_id, True)
     return {"ok": True}
 
 

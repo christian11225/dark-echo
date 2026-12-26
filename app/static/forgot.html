@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Dark Echo — Recover access</title>
+<link rel="stylesheet" href="/static/css/style.css">
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+</head>
+<body>
+<div class="login-wrap">
+  <div class="login-box">
+    <h1>RECOVER ACCESS</h1>
+    <div class="subtitle">// lost your keys, operator?</div>
+
+    <div id="forgot-done" class="hidden">
+      <p class="small" style="line-height:1.7">
+        If that email is registered to an operator account, a <span class="green">reset link</span> is on its way.
+        Check your inbox (and spam folder). The link is valid for <b>1 hour</b>.
+      </p>
+      <p class="dim small center mt"><a href="/login">← back to login</a></p>
+    </div>
+
+    <form id="forgot-form">
+      <p class="dim small" style="margin-bottom:14px;line-height:1.6">
+        Enter the email address linked to your account. We'll send you a link to choose a new password
+        and optionally reset your authenticator.
+      </p>
+      <label for="email">Email address</label>
+      <input type="email" id="email" autocomplete="email" required placeholder="operator@example.com">
+
+      <div class="turnstile-wrap"><div id="turnstile-widget"></div></div>
+
+      <div class="form-error" id="forgot-error"></div>
+      <button type="submit" class="btn primary block mt" id="forgot-btn">&gt; Send reset link</button>
+    </form>
+
+    <p class="dim small center mt"><a href="/login">← back to login</a></p>
+  </div>
+</div>
+
+<script>
+let turnstileWidgetId = null;
+async function initTurnstile() {
+  try {
+    const cfg = await (await fetch('/api/config')).json();
+    if (cfg.turnstile_enabled && cfg.turnstile_sitekey && window.turnstile) {
+      turnstileWidgetId = turnstile.render('#turnstile-widget', { sitekey: cfg.turnstile_sitekey, theme: 'dark' });
+    } else {
+      document.querySelector('.turnstile-wrap').style.display = 'none';
+    }
+  } catch (e) { document.querySelector('.turnstile-wrap').style.display = 'none'; }
+}
+
+document.getElementById('forgot-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById('forgot-btn');
+  const err = document.getElementById('forgot-error');
+  err.textContent = '';
+  btn.disabled = true;
+  btn.textContent = '> Sending…';
+  let token = '';
+  if (window.turnstile && turnstileWidgetId !== null) token = turnstile.getResponse(turnstileWidgetId) || '';
+  try {
+    const resp = await fetch('/api/forgot', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ email: document.getElementById('email').value, turnstile_token: token }),
+    });
+    const data = await resp.json();
+    if (resp.ok) {
+      document.getElementById('forgot-form').classList.add('hidden');
+      document.getElementById('forgot-done').classList.remove('hidden');
+      return;
+    }
+    err.textContent = data.detail || 'Request failed.';
+    if (window.turnstile && turnstileWidgetId !== null) turnstile.reset(turnstileWidgetId);
+  } catch (ex) {
+    err.textContent = 'Network error.';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '> Send reset link';
+  }
+});
+
+(function poll() { if (window.turnstile) { initTurnstile(); } else { setTimeout(poll, 100); } })();
+</script>
+</body>
+</html>

@@ -25,6 +25,12 @@
       <input type="password" id="password" name="password"
              autocomplete="current-password" required placeholder="••••••••">
 
+      <div id="totp-group" class="hidden">
+        <label for="totp">Authenticator code</label>
+        <input type="text" id="totp" name="totp" inputmode="numeric"
+               autocomplete="one-time-code" placeholder="6-digit code" maxlength="6">
+      </div>
+
       <div class="turnstile-wrap">
         <div id="turnstile-widget"></div>
       </div>
@@ -37,13 +43,16 @@
     </form>
 
     <p class="dim small center mt">
+      <a href="/forgot">Forgot your password?</a>
+    </p>
+    <p class="dim small center">
       Accounts are invitation-only. Contact an administrator for access.
     </p>
+    <p class="dim small center"><a href="/">← back to the game page</a></p>
   </div>
 </div>
 
 <script>
-// Turnstile sitekey is injected by the backend via /api/config (public info).
 let turnstileWidgetId = null;
 
 async function initTurnstile() {
@@ -73,6 +82,7 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
 
   const username = document.getElementById('username').value;
   const password = document.getElementById('password').value;
+  const totp = document.getElementById('totp').value;
   let token = '';
   if (window.turnstile && turnstileWidgetId !== null) {
     token = turnstile.getResponse(turnstileWidgetId) || '';
@@ -82,11 +92,21 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
     const resp = await fetch('/api/login', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({username, password, turnstile_token: token}),
+      body: JSON.stringify({username, password, totp_code: totp, turnstile_token: token}),
     });
     const data = await resp.json();
-    if (resp.ok) {
-      window.location.href = '/game';
+
+    if (resp.ok && data.totp_required) {
+      // Password OK — ask for the second factor.
+      document.getElementById('totp-group').classList.remove('hidden');
+      document.getElementById('totp').focus();
+      err.textContent = '';
+      btn.textContent = '> Verify code';
+      if (window.turnstile && turnstileWidgetId !== null) turnstile.reset(turnstileWidgetId);
+      return;
+    }
+    if (resp.ok && data.ok) {
+      window.location.href = data.setup_required ? '/setup' : '/game';
       return;
     }
     err.textContent = data.detail || 'Login failed.';
@@ -95,11 +115,10 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
     err.textContent = 'Network error. Is the server reachable?';
   } finally {
     btn.disabled = false;
-    btn.textContent = '> Authenticate';
+    if (btn.textContent !== '> Verify code') btn.textContent = '> Authenticate';
   }
 });
 
-// Wait for the Turnstile script (async) then render the widget.
 (function poll() {
   if (window.turnstile) { initTurnstile(); }
   else { setTimeout(poll, 100); }

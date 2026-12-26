@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Dark Echo — Account setup</title>
+<link rel="stylesheet" href="/static/css/style.css">
+<style>
+  .qr-box { text-align: center; margin: 14px 0; }
+  .qr-box img { width: 180px; height: 180px; background: #fff; padding: 10px; border-radius: 8px; }
+  .secret-key { font-size: 0.75rem; color: var(--amber); word-break: break-all; text-align: center;
+    background: var(--bg-panel2); border: 1px solid var(--border); border-radius: 6px; padding: 8px; margin-top: 8px; }
+  .step-label { color: var(--blue); font-size: 0.75rem; letter-spacing: 1px; margin: 18px 0 6px; text-transform: uppercase; }
+</style>
+</head>
+<body>
+<div class="login-wrap">
+  <div class="login-box">
+    <h1>ACCOUNT SETUP</h1>
+    <div class="subtitle">// one-time security configuration, operator</div>
+
+    <div id="setup-loading" class="dim small center">Loading your setup…</div>
+
+    <form id="setup-form" class="hidden">
+      <div class="step-label">1 · Choose your own password</div>
+      <label for="new-password">New password <span class="dim">(min 8 chars)</span></label>
+      <input type="password" id="new-password" autocomplete="new-password"
+             required minlength="8" placeholder="••••••••">
+      <label for="new-password2">Repeat password</label>
+      <input type="password" id="new-password2" autocomplete="new-password"
+             required minlength="8" placeholder="••••••••">
+
+      <div class="step-label">2 · Your email <span class="dim">(for password recovery)</span></div>
+      <label for="email">Email address</label>
+      <input type="email" id="email" autocomplete="email" required placeholder="operator@example.com">
+
+      <div class="step-label">3 · Set up your authenticator (2FA)</div>
+      <p class="dim small">
+        Scan this QR code with your authenticator app
+        (Aegis, Google Authenticator, 1Password, …), then enter the 6-digit code.
+      </p>
+      <div class="qr-box">
+        <img id="qr-img" alt="TOTP QR code">
+        <div class="secret-key" id="secret-key"></div>
+      </div>
+      <label for="totp-code">6-digit code from your app</label>
+      <input type="text" id="totp-code" inputmode="numeric" autocomplete="one-time-code"
+             required placeholder="000000" maxlength="6">
+
+      <div class="form-error" id="setup-error"></div>
+      <button type="submit" class="btn primary block mt" id="setup-btn">&gt; Complete setup</button>
+    </form>
+  </div>
+</div>
+
+<script>
+async function loadSetup() {
+  try {
+    const resp = await fetch('/api/setup/info');
+    if (!resp.ok) { window.location.href = '/login'; return; }
+    const info = await resp.json();
+    document.getElementById('setup-loading').classList.add('hidden');
+    document.getElementById('setup-form').classList.remove('hidden');
+    document.getElementById('qr-img').src = info.qr_data_uri;
+    document.getElementById('secret-key').textContent = info.totp_secret;
+    if (info.email) document.getElementById('email').value = info.email;
+    // If password already changed (e.g. only TOTP reset), hide password step.
+    if (!info.must_change_password) {
+      document.getElementById('new-password').required = false;
+      document.getElementById('new-password2').required = false;
+      document.getElementById('new-password').closest('.step-label').style.display = 'none';
+      document.getElementById('new-password').style.display = 'none';
+      document.getElementById('new-password2').style.display = 'none';
+      document.querySelectorAll('.step-label')[0].style.display = 'none';
+    }
+  } catch (e) {
+    document.getElementById('setup-loading').textContent = 'Failed to load setup. Refresh to retry.';
+  }
+}
+
+document.getElementById('setup-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const err = document.getElementById('setup-error');
+  const btn = document.getElementById('setup-btn');
+  err.textContent = '';
+
+  const pw1 = document.getElementById('new-password').value;
+  const pw2 = document.getElementById('new-password2').value;
+  if (pw1 && pw1 !== pw2) { err.textContent = 'Passwords do not match.'; return; }
+
+  btn.disabled = true;
+  btn.textContent = '> Saving…';
+  try {
+    const resp = await fetch('/api/setup', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        new_password: pw1,
+        email: document.getElementById('email').value,
+        totp_code: document.getElementById('totp-code').value,
+      }),
+    });
+    const data = await resp.json();
+    if (resp.ok) {
+      window.location.href = '/game';
+      return;
+    }
+    err.textContent = data.detail || 'Setup failed.';
+  } catch (ex) {
+    err.textContent = 'Network error.';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '> Complete setup';
+  }
+});
+
+loadSetup();
+</script>
+</body>
+</html>

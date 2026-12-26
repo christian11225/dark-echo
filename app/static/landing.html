@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Dark Echo — a hacker idle RPG</title>
+<meta name="description" content="Dark Echo is a tactical hacker idle RPG. Breach firewalls, crack vaults, climb the ranks — an infinite hacking game you can play in your browser, on PC and mobile.">
+<link rel="stylesheet" href="/static/css/style.css">
+<style>
+  .hero { text-align: center; padding: 6vh 16px 4vh; max-width: 720px; margin: 0 auto; }
+  .hero .ascii { color: var(--green-dim); font-size: 0.55rem; line-height: 1.15; white-space: pre; overflow: hidden; margin-bottom: 20px;
+    text-shadow: 0 0 12px rgba(51,255,102,0.35); }
+  .hero h1 { color: var(--green); font-size: clamp(2rem, 8vw, 3.2rem); letter-spacing: 6px; margin-bottom: 6px;
+    text-shadow: 0 0 24px rgba(51,255,102,0.4); }
+  .hero .tagline { color: var(--text-dim); font-size: 0.9rem; letter-spacing: 2px; margin-bottom: 8px; }
+  .hero .genre { display: inline-block; color: var(--amber); border: 1px solid var(--amber); border-radius: 20px;
+    padding: 3px 14px; font-size: 0.7rem; letter-spacing: 2px; text-transform: uppercase; margin: 14px 0 22px; }
+  .hero .pitch { color: var(--text); font-size: 0.92rem; line-height: 1.7; max-width: 560px; margin: 0 auto 28px; }
+  .hero .pitch b { color: var(--green); font-weight: normal; }
+  .cta-row { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  .cta-row .btn { font-size: 1rem; padding: 14px 34px; }
+  .features { max-width: 900px; margin: 0 auto; padding: 0 16px 6vh; display: grid; gap: 12px;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+  .feature { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 8px; padding: 18px; }
+  .feature .ficon { font-size: 1.5rem; margin-bottom: 8px; }
+  .feature h3 { color: var(--green); font-size: 0.85rem; letter-spacing: 1px; margin-bottom: 6px; }
+  .feature p { color: var(--text-dim); font-size: 0.78rem; line-height: 1.6; }
+  .footer { text-align: center; color: var(--text-dim); font-size: 0.7rem; padding: 24px 16px 40px; border-top: 1px solid var(--border); }
+  .footer a { color: var(--text-dim); text-decoration: underline; }
+  .blink { animation: blink 1s step-end infinite; }
+</style>
+</head>
+<body>
+
+<div class="hero">
+  <div class="ascii">▄___▄___▄___▄___▄___▄___▄___▄___▄___▄___▄___▄___▄___▄___▄___▄___▄___▄___▄___▄___▄___▄___▄___▄___▄
+ D A R K   E C H O
+▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀</div>
+  <h1>DARK ECHO<span class="blink">▌</span></h1>
+  <div class="tagline">// identify yourself, operator</div>
+  <div class="genre">🎮 A browser game — hacker idle RPG</div>
+  <p class="pitch">
+    You are a ghost in the machine. Build your <b>idle script empire</b> that earns credits while you're away,
+    then jack in and <b>breach firewalls</b> in turn-based tactical hacks where every move counts.
+    Crack the <b>bank vault</b> with deduction puzzles, defend your own stack against <b>offline raids</b>,
+    chase <b>legendary loot</b>, and climb the infinite ranks. How deep does the echo go?
+  </p>
+  <div class="cta-row">
+    <a href="/login" class="btn primary">&gt; Jack in — login</a>
+    <a href="#features" class="btn">What is this?</a>
+  </div>
+  <p class="dim small" style="margin-top:18px">Accounts are invitation-only — ask an operator for access.</p>
+</div>
+
+<div class="features" id="features">
+  <div class="feature">
+    <div class="ficon">🕹️</div>
+    <h3>TACTICAL HACKING</h3>
+    <p>Turn-based breaches with AP, exploits, stealth and trace. Every target scans differently — read the firewall, pick your moment, disappear before they trace you.</p>
+  </div>
+  <div class="feature">
+    <div class="ficon">🌙</div>
+    <h3>IDLE EMPIRE</h3>
+    <p>Scripts mine credits &amp; data around the clock, even offline. Come back, collect, upgrade — and watch out: while you were away, someone may have hit <i>you</i>.</p>
+  </div>
+  <div class="feature">
+    <div class="ficon">🏦</div>
+    <h3>VAULT HEISTS</h3>
+    <p>Crack the bank's code by pure deduction — a Mastermind-style puzzle with limited attempts and rich rewards. Only a few heists per hour. Make them count.</p>
+  </div>
+  <div class="feature">
+    <div class="ficon">💎</div>
+    <h3>LEGENDARY LOOT</h3>
+    <p>From common gear to mythic artifacts. Equip relics, unlock titles, and hunt the rotating store &amp; black market for exploits found nowhere else.</p>
+  </div>
+  <div class="feature">
+    <div class="ficon">🛡️</div>
+    <h3>DEFEND YOUR STACK</h3>
+    <p>Upgrade your firewall &amp; antivirus, trace back attackers, and make sure the credits you made offline are still there when you log in.</p>
+  </div>
+  <div class="feature">
+    <div class="ficon">∞</div>
+    <h3>INFINITE PROGRESSION</h3>
+    <p>Endless levels, four skill branches, prestige layers and a global operator leaderboard. There is always a deeper target.</p>
+  </div>
+</div>
+
+<div class="footer">
+  DARK ECHO — an open-source browser game · plays on PC &amp; mobile ·
+  <a href="https://github.com/christian11225/dark-echo" target="_blank" rel="noopener">source on GitHub (MIT)</a>
+</div>
+
+<script>
+// If already logged in, offer a direct route into the game.
+fetch('/api/me').then(r => { if (r.ok) {
+  const a = document.querySelector('.cta-row .btn.primary');
+  a.textContent = '> Resume session';
+  a.href = '/game';
+}}).catch(() => {});
+</script>
+</body>
+</html>
