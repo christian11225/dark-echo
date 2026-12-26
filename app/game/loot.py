@@ -21,7 +21,7 @@ RARITIES = {
 RARITY_ORDER = ["common", "uncommon", "rare", "epic", "legendary"]
 
 # drop chance per target tier (0-4+): probability a hack yields ANY item
-DROP_CHANCE = {0: 0.35, 1: 0.45, 2: 0.55, 3: 0.70, 4: 0.80}
+DROP_CHANCE = {0: 0.45, 1: 0.50, 2: 0.58, 3: 0.70, 4: 0.80}
 
 # ---------------------------------------------------------------------------
 # ITEM DEFINITIONS
@@ -38,6 +38,11 @@ ITEMS = {
         "name": "Data Fragment", "rarity": "common", "kind": "cache", "icon": "▤",
         "desc": "A fragment of someone's database. Instant data.",
         "effect": {"data_mult": 0.5},
+    },
+    "worn_keyboard": {
+        "name": "Worn Keyboard", "rarity": "common", "kind": "gear", "icon": "⌨",
+        "desc": "Your first real tool. +4% idle script output.",
+        "effect": {"idle_mult": 0.04},
     },
     # --- uncommon ---
     "proxy_token": {
@@ -122,8 +127,8 @@ ITEMS = {
 
 # which items can drop at which target tier (min tier required)
 ITEM_MIN_TIER = {
-    "credit_chip": 0, "data_fragment": 0,
-    "proxy_token": 0, "lucky_socks": 1, "coffee_iv": 1,
+    "credit_chip": 0, "data_fragment": 0, "worn_keyboard": 0,
+    "proxy_token": 0, "lucky_socks": 0, "coffee_iv": 1,
     "ghost_key": 1, "overclock_chip": 2, "data_siphon": 1, "title_scriptkiddie": 2,
     "black_ice": 2, "phantom_cloak": 2, "golden_parachute": 3, "title_ghost": 3,
     "echo_core": 3, "zero_day_crown": 3, "infinite_loop": 4, "title_legend": 4,
