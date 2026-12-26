@@ -9,13 +9,16 @@
 <style>
   html, body { height: 100%; overflow-x: hidden; }
   #matrix { position: fixed; inset: 0; z-index: 0; display: block; }
+  /* dark overlay between matrix and content keeps text readable */
+  #matrix-dim { position: fixed; inset: 0; z-index: 1; pointer-events: none;
+    background: rgba(10,14,10,0.62); }
   #glow {
     position: fixed; width: 500px; height: 500px; border-radius: 50%;
-    pointer-events: none; z-index: 1; transform: translate(-50%, -50%);
+    pointer-events: none; z-index: 2; transform: translate(-50%, -50%);
     background: radial-gradient(circle, rgba(51,255,102,0.10), rgba(51,255,102,0.04) 40%, transparent 70%);
     transition: opacity 0.3s; opacity: 0;
   }
-  .page { position: relative; z-index: 2; }
+  .page { position: relative; z-index: 3; }
   .hero { text-align: center; padding: 10vh 16px 5vh; max-width: 720px; margin: 0 auto; }
   .hero h1 {
     color: var(--green); font-size: clamp(2.4rem, 9vw, 4rem); letter-spacing: 8px; margin-bottom: 10px;
@@ -49,15 +52,15 @@
   .features { max-width: 900px; margin: 0 auto; padding: 2vh 16px 6vh; display: grid; gap: 14px;
     grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
   .feature {
-    background: rgba(15,21,15,0.82); border: 1px solid var(--border); border-radius: 8px; padding: 18px;
-    backdrop-filter: blur(3px); transition: border-color 0.25s, box-shadow 0.25s, transform 0.25s;
+    background: rgba(15,21,15,0.94); border: 1px solid var(--border); border-radius: 8px; padding: 18px;
+    backdrop-filter: blur(4px); transition: border-color 0.25s, box-shadow 0.25s, transform 0.25s;
   }
   .feature:hover { border-color: var(--green-dim); box-shadow: 0 0 22px rgba(51,255,102,0.12); transform: translateY(-3px); }
   .feature .ficon { font-size: 1.5rem; margin-bottom: 8px; }
   .feature h3 { color: var(--green); font-size: 0.85rem; letter-spacing: 1px; margin-bottom: 6px; }
   .feature p { color: var(--text-dim); font-size: 0.78rem; line-height: 1.6; }
   .footer { text-align: center; color: var(--text-dim); font-size: 0.7rem; padding: 24px 16px 40px;
-    border-top: 1px solid var(--border); position: relative; z-index: 2; background: rgba(10,14,10,0.6); }
+    border-top: 1px solid var(--border); position: relative; z-index: 3; background: rgba(10,14,10,0.6); }
   .footer a { color: var(--text-dim); text-decoration: underline; }
   .blink { animation: blink 1s step-end infinite; }
   .scroll-hint { color: var(--text-dim); font-size: 0.75rem; margin-top: 40px; animation: bob 2s ease-in-out infinite; }
@@ -68,6 +71,7 @@
 <body>
 
 <canvas id="matrix"></canvas>
+<div id="matrix-dim"></div>
 <div id="glow"></div>
 
 <div class="page">
@@ -154,11 +158,11 @@
       const c = columns[i];
       const ch = CHARS[Math.floor(Math.random() * CHARS.length)];
       const x = i * fontSize, y = c.y * fontSize;
-      // bright head
-      ctx.fillStyle = 'rgba(150,255,170,0.9)';
+      // soft head
+      ctx.fillStyle = 'rgba(150,255,170,0.45)';
       ctx.fillText(ch, x, y);
       // dimmer trail char just above
-      ctx.fillStyle = 'rgba(51,255,102,0.45)';
+      ctx.fillStyle = 'rgba(51,255,102,0.18)';
       ctx.fillText(CHARS[Math.floor(Math.random() * CHARS.length)], x, y - fontSize);
       c.y += c.speed;
       if (y > h && Math.random() > 0.975) { c.y = 0; c.speed = 0.5 + Math.random() * 0.8; }
@@ -187,7 +191,7 @@
     if (Math.random() > 0.6) {
       const s = document.createElement('div');
       s.style.cssText = `position:fixed;left:${mx}px;top:${my}px;width:4px;height:4px;border-radius:50%;
-        background:rgba(51,255,102,0.8);pointer-events:none;z-index:1;
+        background:rgba(51,255,102,0.8);pointer-events:none;z-index:2;
         box-shadow:0 0 8px rgba(51,255,102,0.8);transition:all 0.7s ease-out;`;
       document.body.appendChild(s);
       requestAnimationFrame(() => {
