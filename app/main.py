@@ -316,7 +316,9 @@ def api_content(user: dict = Depends(current_user)):
     return {
         "scripts": {sid: {**s, "cost": engine.script_cost(state, sid),
                           "owned": state.get("scripts", {}).get(sid, 0),
-                          "unlocked": state["level"] >= s["unlock_level"]}
+                          "unlocked": (state.get("scripts", {}).get(sid, 0) > 0
+                                       if s.get("store_only")
+                                       else state["level"] >= s["unlock_level"])}
                     for sid, s in SCRIPTS.items()},
         "skills": {sid: {**sk, "rank": st.skill_rank(state, sid),
                          "unlocked": state["level"] >= sk["unlock_level"]}

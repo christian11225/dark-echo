@@ -62,9 +62,9 @@ BLACK_MARKET_ITEMS = {
         "desc": "+3 firewall and +2 antivirus. You are untouchable.",
         "effect": {"firewall": 3, "antivirus": 2}, "rarity": "legendary",
     },
-    "bm_singularity": {
-        "name": "Exploit: Singularity", "kind": "exploit", "icon": "🌀", "price": 90000,
-        "desc": "Legendary exploit. 900 damage, moderate trace.",
+    "exploit_event_horizon": {
+        "name": "Exploit: Event Horizon", "kind": "exploit", "icon": "🌀", "price": 90000,
+        "desc": "Legendary exploit. 900 damage, moderate trace. Unlocks permanently.",
         "exploit": {"damage": 900, "trace": 30, "ap": 4, "cooldown": 5}, "rarity": "legendary",
     },
 }
@@ -144,26 +144,18 @@ def buy_item(state: dict, item_id: str) -> dict:
             "desc": item["desc"], "effect": item["effect"], "equipped": False,
         })
     elif kind == "script":
+        # Store scripts are statically defined in content.py (store_only=True).
+        # Buying one just increments the owned count in the player's state.
         state.setdefault("store_scripts", []).append(item_id)
-        # store scripts act as an extra idle generator
-        state.setdefault("scripts", {})
-        sc = item["script"]
         sid = f"store_{item_id}"
-        from .content import SCRIPTS as _S
-        _S[sid] = {"name": item["name"], "desc": item["desc"], "resource": sc["resource"],
-                   "base_rate": sc["base_rate"], "base_cost": 10**9, "cost_mult": 2.0,
-                   "unlock_level": 1}
+        state.setdefault("scripts", {})
         state["scripts"][sid] = state["scripts"].get(sid, 0) + 1
     elif kind == "exploit":
-        state.setdefault("store_exploits", []).append(item_id)
-        state.setdefault("researched", []).append(item_id)
-        from .content import ALL_ACTIONS, EXPLOITS as _E
-        ex = item["exploit"]
-        _E[item_id] = {"name": item["name"].replace("Exploit: ", ""), "desc": item["desc"],
-                       "damage": ex["damage"], "trace": ex["trace"], "ap": ex["ap"],
-                       "cooldown": ex["cooldown"], "unlock_level": 1, "research_cost": 0,
-                       "kind": "exploit"}
-        ALL_ACTIONS[item_id] = _E[item_id]
+        # Store exploits are statically defined in content.py with store_only=True.
+        # Buying one just records ownership in the player's state; the unlock
+        # check (engine.is_action_unlocked) reads state["store_exploits"].
+        if item_id not in state.setdefault("store_exploits", []):
+            state["store_exploits"].append(item_id)
     st.add_log(state, f"Bought {item['name']} for {item['price']} credits.", "market")
     return {"ok": True, "item": item["name"], "spent": item["price"]}
 

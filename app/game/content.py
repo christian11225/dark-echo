@@ -58,6 +58,21 @@ EXPLOITS = {
         "damage": 2000, "trace": 48, "ap": 4, "cooldown": 6,
         "unlock_level": 40, "research_cost": 250000, "kind": "exploit",
     },
+    # --- Store exclusives (only obtainable via the rotating store / black market) ---
+    "exploit_heartbleed": {
+        "name": "Heartbleed",
+        "desc": "Bleed the target's memory. Rare store exclusive.",
+        "damage": 180, "trace": 8, "ap": 2, "cooldown": 2,
+        "unlock_level": 1, "research_cost": 0, "kind": "exploit",
+        "store_only": True,
+    },
+    "exploit_event_horizon": {
+        "name": "Event Horizon",
+        "desc": "Tear open a point of no return. Legendary black-market exclusive.",
+        "damage": 900, "trace": 30, "ap": 4, "cooldown": 5,
+        "unlock_level": 1, "research_cost": 0, "kind": "exploit",
+        "store_only": True,
+    },
 }
 
 # ---------------------------------------------------------------------------
@@ -175,6 +190,15 @@ SCRIPTS = {
         "resource": "both", "base_rate": 200.0,
         "base_cost": 2_000_000, "cost_mult": 1.26,
         "unlock_level": 35,
+    },
+    # --- Store exclusive (only via rotating store) ---
+    "store_script_blackmarket": {
+        "name": "Black-Market Botnet",
+        "desc": "A rare script: +8 credits & data per second.",
+        "resource": "both", "base_rate": 8.0,
+        "base_cost": 10**9, "cost_mult": 2.0,  # not buyable via normal upgrade
+        "unlock_level": 1,
+        "store_only": True,
     },
 }
 

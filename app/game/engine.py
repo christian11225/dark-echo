@@ -175,6 +175,8 @@ def buy_script(state: dict, script_id: str, amount: int = 1) -> dict:
     if script_id not in SCRIPTS:
         return {"ok": False, "error": "Unknown script."}
     s = SCRIPTS[script_id]
+    if s.get("store_only"):
+        return {"ok": False, "error": "This script is only available through the store."}
     if state["level"] < s["unlock_level"]:
         return {"ok": False, "error": f"Requires level {s['unlock_level']}."}
 
@@ -224,6 +226,8 @@ def is_action_unlocked(state: dict, action_id: str) -> bool:
     a = ALL_ACTIONS.get(action_id)
     if not a:
         return False
+    if a.get("store_only"):
+        return action_id in state.get("store_exploits", [])
     if state["level"] < a.get("unlock_level", 1):
         return False
     if a.get("research_cost", 0) == 0:
