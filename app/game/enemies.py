@@ -112,34 +112,45 @@ def _scaled(value: float, lo: float, hi: float, rng: random.Random) -> float:
 
 def generate_enemy(player_level: int, rng: random.Random, force_index: int = 0,
                    state: dict | None = None) -> dict:
-    """Generate one random enemy. When `state` is given, the firewall scales
-    to the player's actual damage output (dynamic difficulty) so a fight
-    lasts a few turns at any level. Falls back to a level curve otherwise."""
+    """Generate one random enemy. The difficulty label is DERIVED from the
+    actual firewall relative to the player's dps, so the label always matches
+    how long the fight really takes (no more 'hard' weaker than 'even')."""
     lvl = max(1, player_level)
     prefix = rng.choice(ENEMY_PREFIX)
     noun = rng.choice(ENEMY_NOUN)
     name = f"{prefix} {noun}"
 
-    # difficulty roll: most are near your level, some easier, some too tough
+    # pick a target fight-length; the tier label follows from it
     difficulty_roll = rng.random()
     if difficulty_roll < 0.15:
-        tier_mult, tier_label = 0.7, "easy"
+        turns_needed = rng.uniform(1.6, 2.6)       # easy
     elif difficulty_roll < 0.70:
-        tier_mult, tier_label = rng.uniform(0.95, 1.15), "even"
+        turns_needed = rng.uniform(2.8, 4.2)       # even
     elif difficulty_roll < 0.90:
-        tier_mult, tier_label = rng.uniform(1.3, 1.6), "hard"
+        turns_needed = rng.uniform(4.5, 6.0)       # hard
     else:
-        tier_mult, tier_label = rng.uniform(1.8, 2.4), "deadly"
+        turns_needed = rng.uniform(6.5, 9.0)       # deadly
 
-    # firewall: dynamic (based on player dps) or level-curve fallback
+    # firewall from player dps (dynamic) or level-curve fallback
     if state is not None:
         dps = max(60.0, player_dps(state))
-        turns_needed = rng.uniform(2.4, 3.8)
-        firewall = int(dps * turns_needed * tier_mult)
-        firewall = max(70, min(firewall, int(dps * 6 * tier_mult)))
+        firewall = int(dps * turns_needed)
     else:
         base_firewall = 90 * (1.16 ** (lvl - 1))
-        firewall = int(_scaled(base_firewall, 0.85, 1.2, rng) * tier_mult)
+        firewall = int(base_firewall * turns_needed * 0.5)
+    firewall = max(70, firewall)
+
+    # derive the label from the ACTUAL fight length so it always matches
+    real_turns = firewall / max(60.0, player_dps(state)) if state is not None else turns_needed
+    if real_turns < 2.7:
+        tier_label = "easy"
+    elif real_turns < 4.4:
+        tier_label = "even"
+    elif real_turns < 6.2:
+        tier_label = "hard"
+    else:
+        tier_label = "deadly"
+    tier_mult = {"easy": 0.75, "even": 1.0, "hard": 1.4, "deadly": 1.9}[tier_label]
 
     # trace rate: moderate, but always a real factor so stealth matters
     trace_rate = int(min(12, max(5, 5 + lvl * 0.12 + rng.uniform(-1, 2))))
@@ -151,13 +162,13 @@ def generate_enemy(player_level: int, rng: random.Random, force_index: int = 0,
     for eid in rng.sample(exploit_ids, k=min(2, len(exploit_ids))):
         weaknesses[eid] = round(rng.uniform(1.6, 3.0), 1)
 
-    # loot scales with the enemy's firewall (tougher fight = bigger reward)
-    # plus a level component so progression keeps feeding the economy
-    loot_base = (firewall * 0.55 + 30 * (1.15 ** (lvl - 1))) * tier_mult
+    # loot scales with the enemy's firewall (tougher fight = bigger reward),
+    # kept modest so players must save up for store items
+    loot_base = (firewall * 0.16 + 18 * (1.12 ** (lvl - 1))) * tier_mult
     loot = {
-        "credits": int(_scaled(loot_base, 0.85, 1.3, rng)),
-        "data": int(_scaled(loot_base * 0.3, 0.85, 1.3, rng)),
-        "xp": int(_scaled(30 * (1.15 ** (lvl - 1)), 0.8, 1.3, rng) * tier_mult),
+        "credits": int(_scaled(loot_base, 0.85, 1.25, rng)),
+        "data": int(_scaled(loot_base * 0.35, 0.85, 1.25, rng)),
+        "xp": int(_scaled(22 * (1.14 ** (lvl - 1)), 0.8, 1.25, rng) * tier_mult),
         "rep": max(1, int(rng.uniform(1, 3) * tier_mult)),
     }
 
