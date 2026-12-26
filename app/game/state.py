@@ -41,6 +41,9 @@ def default_state() -> dict:
         # --- onboarding / hints ---
         "seen_hints": [],        # hint ids already shown
         "flags": {},             # one-shot event flags (ghost_run, survived_raid, …)
+        # --- random enemy board ---
+        "target_board": [],      # current list of random enemies
+        "board_updated": 0,      # timestamp of last board generation
         # --- active hack session (or None) ---
         "hack": None,
         # --- stats / log ---

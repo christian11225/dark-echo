@@ -13,27 +13,60 @@ from . import state as st
 from . import engine
 from . import loot as loot_mod
 from . import achievements as ach_mod
+from . import enemies as enemies_mod
 
 TRACE_MAX = 100.0
 BASE_AP = 3
 
 
+def get_enemy(h: dict) -> dict:
+    """Return the enemy for a hack session.
+    Random enemies are stored inline in the session (they vanish on board
+    refresh); fixed targets are looked up from content."""
+    if h.get("enemy"):
+        return h["enemy"]
+    return get_target(h["target_id"]) or {}
+
+
+def _shuffled_weaknesses(h: dict, enemy: dict) -> dict:
+    """For 'shuffler' modifiers: swap weaknesses after shuffle_turn."""
+    mod = enemies_mod.get_modifier(enemy)
+    st_turn = mod.get("shuffle_turn")
+    if st_turn and h["turn"] > st_turn:
+        if not h.get("_shuffled"):
+            h["_shuffled"] = True
+            h["_orig_weaknesses"] = dict(enemy.get("weaknesses", {}))
+            # pick a new random weakness set
+            import random as _r
+            ids = [e for e in EXPLOITS]
+            enemy["weaknesses"] = {eid: round(_r.uniform(1.6, 3.0), 1)
+                                   for eid in _r.sample(ids, k=min(2, len(ids)))}
+            h["weaknesses_revealed"] = False  # must re-scan!
+            _hlog(h, "🎲 The target SHUFFLES its defences! Weaknesses changed — re-scan!", "warning")
+    return enemy.get("weaknesses", {})
+
+
 # --- session lifecycle --------------------------------------------------------
 
-def start_hack(state: dict, target_id: str) -> dict:
+def start_hack(state: dict, target_id: str, enemy: dict | None = None) -> dict:
     if state.get("hack") and state["hack"].get("status") == "active":
         return {"ok": False, "error": "A hack is already in progress."}
-    target = get_target(target_id)
+    if enemy is not None:
+        target = enemy
+        target_id = enemy["id"]
+    else:
+        target = get_target(target_id)
     if not target:
         return {"ok": False, "error": "Unknown target."}
-    if state["level"] < target["req_level"]:
-        return {"ok": False, "error": f"Requires level {target['req_level']}."}
-    if state["rep"] < target["req_rep"]:
-        return {"ok": False, "error": f"Requires {target['req_rep']} reputation."}
+    if state["level"] < target.get("req_level", 1):
+        return {"ok": False, "error": f"Requires level {target.get('req_level', 1)}."}
+    if state["rep"] < target.get("req_rep", 0):
+        return {"ok": False, "error": f"Requires {target.get('req_rep', 0)} reputation."}
 
     ap_max = BASE_AP + int(st.skill_bonus(state, "ap_bonus"))
     state["hack"] = {
         "target_id": target_id,
+        "enemy": target if enemy is not None else None,   # store random enemies inline
         "firewall": float(target["firewall"]),
         "firewall_max": float(target["firewall"]),
         "trace": 0.0,
@@ -44,11 +77,15 @@ def start_hack(state: dict, target_id: str) -> dict:
         "cooldowns": {},
         "weaknesses_revealed": False,
         "details_revealed": False,
+        "last_exploit": None,       # for counter_ice modifier
         "log": [{"msg": f"Connecting to {target['name']}…", "kind": "info"},
                 {"msg": f"Firewall detected: {target['firewall']} units.", "kind": "info"}],
         "status": "active",
         "started_at": int(time.time()),
     }
+    mod = enemies_mod.get_modifier(target)
+    if target.get("modifier", "none") != "none":
+        _hlog(state["hack"], f"{mod['icon']} Modifier: {mod['name']} — {mod['desc']}", "warning")
     st.add_log(state, f"Started hacking {target['name']}.", "hack")
     return {"ok": True}
 
@@ -58,14 +95,19 @@ def get_hack_view(state: dict) -> dict | None:
     h = state.get("hack")
     if not h:
         return None
-    target = get_target(h["target_id"]) or {}
-    weaknesses = target.get("weaknesses", {})
+    target = get_enemy(h)
+    weaknesses = _shuffled_weaknesses(h, target)
+    mod = enemies_mod.get_modifier(target)
     return {
         "target": {
             "id": target.get("id"),
             "name": target.get("name"),
             "desc": target.get("desc", ""),
             "tier": target.get("tier", 0),
+            "tier_label": target.get("tier_label"),
+            "modifier": target.get("modifier", "none"),
+            "modifier_info": {"name": mod["name"], "icon": mod["icon"],
+                              "desc": mod["desc"], "color": mod["color"]},
             "trace_rate": target.get("trace_rate", 0) if h["details_revealed"] else None,
             "loot": target.get("loot") if h["details_revealed"] else None,
         },
@@ -132,7 +174,7 @@ def perform_action(state: dict, action_id: str) -> dict:
     if h["ap"] < ap_cost:
         return {"ok": False, "error": "Not enough AP. End your turn."}
 
-    target = get_target(h["target_id"]) or {}
+    target = get_enemy(h)
     h["ap"] -= ap_cost
     if a.get("cooldown", 0) > 0:
         h["cooldowns"][action_id] = a["cooldown"] + 1  # +1: ticks down at end of turn
@@ -150,7 +192,8 @@ def perform_action(state: dict, action_id: str) -> dict:
 
 
 def _do_exploit(state: dict, h: dict, target: dict, aid: str, a: dict):
-    weaknesses = target.get("weaknesses", {})
+    mod = enemies_mod.get_modifier(target)
+    weaknesses = _shuffled_weaknesses(h, target)
     mult = weaknesses.get(aid, 1.0)
     dmg_mult = (1.0 + st.skill_bonus(state, "damage_mult")
                 + loot_mod.gear_bonus(state, "damage_mult"))
@@ -162,13 +205,28 @@ def _do_exploit(state: dict, h: dict, target: dict, aid: str, a: dict):
     if crit:
         damage *= 2.0
 
-    # firing an exploit raises heat slightly over time
     h["firewall"] -= damage
     trace_mult = max(0.2, 1.0 - st.skill_bonus(state, "trace_mult")
                      - loot_mod.gear_bonus(state, "trace_mult"))
+    # honeypot: trace rises 2x as fast
+    if "trace_mult" in mod:
+        trace_mult *= mod["trace_mult"]
     trace_gain = a["trace"] * trace_mult
     if mult <= 0.5:
         trace_gain *= 1.5  # using a resisted exploit is extra noisy
+
+    # counter_ice: repeating the same exploit back-to-back triggers a counter
+    if mod.get("counter_trace") and h.get("last_exploit") == aid:
+        trace_gain += mod["counter_trace"]
+        _hlog(h, f"🔁 Counter-ICE! Repeating {a['name']} triggers a counter (+{mod['counter_trace']}% trace)", "danger")
+    h["last_exploit"] = aid
+
+    # mirror: reflect part of the damage back as trace
+    if mod.get("reflect"):
+        reflected = mod["reflect"] * (damage / max(1.0, a["damage"]))
+        trace_gain += int(a["trace"] * mod["reflect"])
+        _hlog(h, f"🪞 Mirror reflects part of the attack (+{int(a['trace'] * mod['reflect'])}% trace)", "warning")
+
     h["trace"] = min(TRACE_MAX, h["trace"] + trace_gain)
 
     weak_msg = f" (weakness! x{mult})" if mult > 1.0 else (f" (resisted x{mult})" if mult < 1.0 else "")
@@ -190,8 +248,8 @@ def _do_utility(state: dict, h: dict, aid: str, a: dict):
     effect = a.get("effect")
     if effect == "reveal_weaknesses":
         h["weaknesses_revealed"] = True
-        target = get_target(h["target_id"]) or {}
-        weak = target.get("weaknesses", {})
+        target = get_enemy(h)
+        weak = _shuffled_weaknesses(h, target)
         names = [ALL_ACTIONS[e]["name"] for e in weak if e in ALL_ACTIONS]
         _hlog(h, f"Port scan complete. Weaknesses: {', '.join(names) or 'none found'}.", "utility")
     elif effect == "reveal_details":
@@ -206,17 +264,31 @@ def end_turn(state: dict) -> dict:
     h = state.get("hack")
     if not h or h["status"] != "active":
         return {"ok": False, "error": "No active hack."}
-    target = get_target(h["target_id"]) or {}
+    target = get_enemy(h)
+    mod = enemies_mod.get_modifier(target)
 
-    # target fights back: passive trace growth
+    # target fights back: passive trace growth (honeypot doubles it)
     trace_mult = max(0.2, 1.0 - st.skill_bonus(state, "trace_mult")
                      - loot_mod.gear_bonus(state, "trace_mult"))
+    if "trace_mult" in mod:
+        trace_mult *= mod["trace_mult"]
     gain = target.get("trace_rate", 5) * trace_mult
     h["trace"] = min(TRACE_MAX, h["trace"] + gain)
     _hlog(h, f"— Turn {h['turn']} ends. Target countermeasures: +{int(gain)}% trace.", "turn")
 
+    # regenerator: firewall repairs itself
+    if mod.get("regen_pct"):
+        regen = h["firewall_max"] * mod["regen_pct"]
+        h["firewall"] = min(h["firewall_max"], h["firewall"] + regen)
+        _hlog(h, f"♻ Regenerator repairs {int(regen)} firewall!", "warning")
+
     h["turn"] += 1
     h["ap"] = h["ap_max"]
+    # ap_drain: lose AP at the start of each turn after the first
+    if mod.get("ap_drain") and h["turn"] > 1:
+        h["ap"] = max(0, h["ap"] - mod["ap_drain"])
+        _hlog(h, f"🩸 AP Drain: -{mod['ap_drain']} AP this turn.", "danger")
+    # reset counter-ice memory each turn is NOT done — it tracks consecutive exploits
     for aid in list(h["cooldowns"]):
         h["cooldowns"][aid] -= 1
         if h["cooldowns"][aid] <= 0:

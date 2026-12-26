@@ -190,11 +190,6 @@ async function refreshContent() {
   G.content = await api("/api/content");
 }
 
-async function refreshTargets() {
-  const data = await api("/api/targets");
-  G.targets = data.targets;
-}
-
 // ---------- rendering ----------------------------------------------------------
 
 function render() {
@@ -270,42 +265,112 @@ function renderDashboard() {
   }).join("");  $("event-log").innerHTML = log || '<div class="dim">No events yet. Go hack something.</div>';
 }
 
-// ---------- targets -------------------------------------------------------------
+// ---------- targets / enemy board ---------------------------------------------------------
+
+const TIER_COLORS = { easy: "#33ff66", even: "#55aaff", hard: "#ffcc55", deadly: "#ff5555" };
 
 async function renderTargets() {
-  await refreshTargets();
   const s = G.state;
+  let boardData;
+  try { boardData = await api("/api/board"); } catch (e) { return; }
+  const board = boardData.board || [];
+  const storyData = await api("/api/targets");
+  const story = storyData.targets || [];
   const cleared = new Set(s.cleared || []);
-  const html = G.targets.map(t => {
+  const hackActive = s.hack && s.hack.status === "active";
+
+  // cooldown info
+  const now = Math.floor(Date.now() / 1000);
+  const elapsed = now - (boardData.board_updated || 0);
+  const cdLeft = Math.max(0, (boardData.refresh_cooldown || 30) - elapsed);
+  const refreshLabel = cdLeft > 0
+    ? `Refresh (${boardData.refresh_cost} cr)`
+    : "↻ Refresh board";
+
+  const enemyCard = (e) => {
+    const mod = e.modifier && e.modifier !== "none";
+    const modInfo = mod ? e.modifier : null;
+    const tierColor = TIER_COLORS[e.tier_label] || "#6a8a6a";
+    // estimate if it's beatable: compare firewall to a rough player damage output
+    return `
+      <div class="card">
+        <div class="row">
+          <div class="title">${esc(e.name)}</div>
+          <span class="tag" style="color:${tierColor};border-color:${tierColor}">${e.tier_label}</span>
+        </div>
+        ${mod ? `<div class="small" style="color:var(--amber)">⚠ ${esc(e.desc)}</div>` : `<div class="desc">${esc(e.desc)}</div>`}
+        <div class="small dim">
+          Firewall: <span class="red">${fmt(e.firewall)}</span> ·
+          Turns: ${e.turn_limit} ·
+          ${mod ? `<span class="amber">modifier!</span>` : ""}
+        </div>
+        <div class="row mt">
+          <div class="small">
+            <span class="tag green">${fmt(e.loot.credits)} cr</span>
+            <span class="tag blue">${fmt(e.loot.data)} data</span>
+            <span class="tag">${fmt(e.loot.xp)} xp</span>
+          </div>
+          <button class="btn small primary" onclick='startRandomHack(${JSON.stringify(e).replace(/'/g, "\\'")})'
+            ${hackActive ? "disabled" : ""}>Hack</button>
+        </div>
+      </div>`;
+  };
+
+  const storyCard = (t) => {
     const isCleared = cleared.has(t.id);
-    const tierLabel = ["Script Kiddie", "Corporate", "Government", "Black Vault", "Endgame"][t.tier] || "Unknown";
+    const tierLabel = ["Story", "Corporate", "Government", "Black Vault", "Endgame"][t.tier] || "Story";
     return `
       <div class="card ${isCleared ? "cleared" : ""}">
         <div class="row">
           <div class="title">${esc(t.name)} ${isCleared ? '<span class="tag green">cleared</span>' : ""}</div>
-          <span class="tag ${t.tier >= 3 ? "red" : t.tier === 2 ? "amber" : "blue"}">${tierLabel}</span>
+          <span class="tag blue">${tierLabel}</span>
         </div>
         <div class="desc">${esc(t.desc)}</div>
-        <div class="small dim">
-          Firewall: <span class="red">${fmt(t.firewall)}</span> ·
-          Turn limit: ${t.turn_limit} ·
-          Req: level ${t.req_level}${t.req_rep ? `, ${t.req_rep} rep` : ""}
-        </div>
+        <div class="small dim">Firewall: <span class="red">${fmt(t.firewall)}</span> · Req: level ${t.req_level}${t.req_rep ? `, ${t.req_rep} rep` : ""}</div>
         <div class="row mt">
           <div class="small">
             <span class="tag green">${fmt(t.loot.credits)} cr</span>
-            <span class="tag blue">${fmt(t.loot.data)} data</span>
-            <span class="tag">${fmt(t.loot.xp)} xp</span>
             <span class="tag amber">${fmt(t.loot.rep)} rep</span>
           </div>
-          <button class="btn small primary" onclick="startHack('${t.id}')"
-            ${s.hack && s.hack.status === "active" ? "disabled" : ""}>
-            ${isCleared ? "Re-hack" : "Hack"}
-          </button>
+          <button class="btn small" onclick="startHack('${t.id}')" ${hackActive ? "disabled" : ""}>${isCleared ? "Re-hack" : "Hack"}</button>
         </div>
       </div>`;
-  }).join("");
-  $("targets-list").innerHTML = html || '<p class="dim">No targets available. Level up or gain reputation.</p>';
+  };
+
+  $("targets-list").innerHTML = `
+    <div class="flex mb">
+      <h2 style="flex:1">// ENEMY BOARD <span class="dim">— scan & pick your fight</span></h2>
+      <button class="btn small" id="refresh-board-btn" onclick="refreshBoard()"
+        ${hackActive ? "disabled" : ""}>${refreshLabel}</button>
+    </div>
+    <p class="dim small mb">Enemies scale around your level — <span style="color:#33ff66">green</span> is easy,
+    <span style="color:#ff5555">red</span> is likely too tough. Some carry a <span class="amber">modifier</span> that changes the fight.</p>
+    <div class="inv-grid">${board.map(enemyCard).join("")}</div>
+    <h2 class="mt" style="margin-top:22px">// STORY TARGETS <span class="dim">— fixed progression</span></h2>
+    ${story.map(storyCard).join("") || '<p class="dim small">No story targets unlocked yet.</p>'}
+  `;
+}
+
+async function refreshBoard() {
+  try {
+    const data = await api("/api/board/refresh", "POST");
+    if (data.ok) {
+      toast("New targets scanned.");
+      renderTargets();
+    } else {
+      toast(data.error || "Refresh failed.", true);
+    }
+  } catch (e) { toast(e.message, true); }
+}
+
+async function startRandomHack(enemy) {
+  try {
+    await api("/api/hack/start", "POST", { target_id: enemy.id, enemy });
+    await refreshState();
+    switchTab("hack");
+  } catch (e) {
+    toast(e.message, true);
+  }
 }
 
 async function startHack(targetId) {
@@ -431,6 +496,10 @@ function renderHack() {
   el.innerHTML = `
     <div class="hack-target">
       <div class="name">${esc(t.name)}</div>
+      ${t.modifier_info && t.modifier !== "none" ? `
+        <div class="small" style="color:${t.modifier_info.color};margin:4px 0">
+          ${t.modifier_info.icon} <b>${esc(t.modifier_info.name)}</b> — ${esc(t.modifier_info.desc)}
+        </div>` : ""}
       <div class="desc">${esc(t.desc)}</div>
     </div>
     ${lootHtml}

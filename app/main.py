@@ -19,7 +19,7 @@ from pydantic import BaseModel
 from . import database as db
 from . import auth as auth_mod
 from .game import state as st
-from .game import engine, hack, loot as loot_mod, achievements as ach_mod
+from .game import engine, hack, loot as loot_mod, achievements as ach_mod, enemies as enemies_mod
 from .game.content import (SCRIPTS, SKILLS, BRANCHES, ALL_ACTIONS,
                            available_targets, xp_for_level)
 
@@ -312,22 +312,65 @@ def api_prestige(user: dict = Depends(current_user)):
 
 @app.get("/api/targets")
 def api_targets(user: dict = Depends(current_user)):
+    """Fixed story targets (kept for progression) — the random board is separate."""
     state = db.load_game_state(user["id"]) or st.default_state()
     state = st.migrate(state)
     targets = available_targets(state["level"], state["rep"], state.get("cleared", []))
     return {"targets": targets, "cleared": state.get("cleared", [])}
 
 
+# --- random enemy board ---------------------------------------------------------
+
+def _ensure_board(state: dict):
+    """Generate a board if there isn't one or it's stale."""
+    if not state.get("target_board"):
+        state["target_board"] = enemies_mod.generate_board(state["level"])
+        state["board_updated"] = int(time.time())
+
+
+@app.get("/api/board")
+def api_board(user: dict = Depends(current_user)):
+    def fn(s):
+        _ensure_board(s)
+        return {
+            "board": s["target_board"],
+            "board_updated": s.get("board_updated", 0),
+            "refresh_cooldown": enemies_mod.REFRESH_COOLDOWN,
+            "refresh_cost": enemies_mod.REFRESH_COST,
+        }
+    return with_state(user["id"], fn)
+
+
+@app.post("/api/board/refresh")
+def api_board_refresh(user: dict = Depends(current_user)):
+    def fn(s):
+        now = int(time.time())
+        last = s.get("board_updated", 0)
+        elapsed = now - last
+        if elapsed < enemies_mod.REFRESH_COOLDOWN:
+            # within cooldown: charge credits
+            cost = enemies_mod.REFRESH_COST
+            if s["credits"] < cost:
+                return {"ok": False, "error": f"Refresh costs {cost} credits during cooldown ({enemies_mod.REFRESH_COOLDOWN - elapsed}s left)."}
+            s["credits"] -= cost
+        s["target_board"] = enemies_mod.generate_board(s["level"])
+        s["board_updated"] = now
+        st.add_log(s, "Scanned for new targets.", "info")
+        return {"ok": True, "board": s["target_board"]}
+    return with_state(user["id"], fn)
+
+
 # --- hack API ---------------------------------------------------------------------
 
 class HackStartBody(BaseModel):
     target_id: str
+    enemy: dict | None = None   # random enemies are passed inline
 
 
 @app.post("/api/hack/start")
 def api_hack_start(body: HackStartBody, user: dict = Depends(current_user)):
     def fn(s):
-        result = hack.start_hack(s, body.target_id)
+        result = hack.start_hack(s, body.target_id, enemy=body.enemy)
         return result, {"state": public_state(s, user)}
     return with_state(user["id"], fn)
 
