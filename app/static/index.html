@@ -37,6 +37,8 @@
     <button data-tab="scripts">Scripts</button>
     <button data-tab="skills">Skills</button>
     <button data-tab="loot">Loot<span class="tab-badge hidden" id="loot-badge"></span></button>
+    <button data-tab="store">Store</button>
+    <button data-tab="bank">🏦 Bank</button>
     <button data-tab="prestige">Identity</button>
     <button data-tab="ranks">Ranks</button>
   </nav>
@@ -122,9 +124,42 @@
     </div>
   </section>
 
+  <!-- STORE -->
+  <section id="tab-store" class="tab-page hidden">
+    <div class="hint-box hidden" id="hint-store"></div>
+    <div class="panel">
+      <h2>// STORE <span class="dim">— stock rotates every few hours · next in <span id="store-rotate">–</span></span></h2>
+      <div id="store-list"></div>
+    </div>
+    <div class="panel" style="border-color:var(--amber)">
+      <h2 style="color:var(--amber)">// BLACK MARKET <span class="dim">— ultra-rare · rotates every 12h · next in <span id="store-bm-rotate">–</span></span></h2>
+      <div id="store-bm-list"></div>
+    </div>
+    <div class="panel">
+      <h2>// SELL DUPLICATES</h2>
+      <p class="dim small mb">Sell spare gear for credits (your equipped & only copies are protected).</p>
+      <div id="store-sell-list"></div>
+    </div>
+  </section>
+
+  <!-- BANK / CODEBREAKER -->
+  <section id="tab-bank" class="tab-page hidden">
+    <div class="hint-box hidden" id="hint-bank"></div>
+    <div class="panel">
+      <h2>// BANK HEIST <span class="dim">— crack the vault code · <span id="cb-attempts"></span> heists left this hour</span></h2>
+      <div id="bank-content"></div>
+    </div>
+  </section>
+
   <!-- IDENTITY / PRESTIGE -->
   <section id="tab-prestige" class="tab-page hidden">
     <div class="hint-box hidden" id="hint-prestige"></div>
+    <div class="panel" style="border-color:var(--green-dim)">
+      <h2>// DEFENCE <span class="dim">— you can be hacked while offline</span></h2>
+      <div id="defense-content" class="small"></div>
+      <button class="btn mt" id="traceback-btn" onclick="doTraceback()">🎯 Trace back stolen credits</button>
+      <span class="dim small" id="traceback-hint"></span>
+    </div>
     <div class="panel">
       <h2>// IDENTITY</h2>
       <div id="prestige-content"></div>

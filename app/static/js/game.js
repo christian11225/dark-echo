@@ -125,6 +125,22 @@ const HINTS = {
            <p class="mt"><span class="green">Burn Identity</span> (prestige) resets your level & scripts but grants a
            <span class="amber">permanent multiplier</span>. You keep reputation, research and cleared targets.</p>`,
   },
+  store: {
+    title: "// STORE & BLACK MARKET",
+    html: `<p>Buy gear, rare scripts and exclusive exploits with <span class="green">credits</span>.
+           The stock <span class="amber">rotates every few hours</span> — log back in to see new items.</p>
+           <p class="mt">The <span class="amber">Black Market</span> carries ultra-rare legendaries.
+           Sell <span class="blue">duplicate gear</span> at the bottom for credits.
+           Antivirus & firewall gear here protect you from <span class="red">offline raids</span>.</p>`,
+  },
+  bank: {
+    title: "// BANK HEIST (CODEBREAKER)",
+    html: `<p>Crack the vault code by <span class="blue">deduction</span>. Each guess returns
+           <span class="green">exact</span> (right digit, right place) and
+           <span class="amber">partial</span> (right digit, wrong place) counts.</p>
+           <p class="mt">Use the hints to narrow it down. Fewer attempts = bigger reward.
+           Limited to <span class="amber">3 heists per hour</span>, but the loot beats normal hacking.</p>`,
+  },
 };
 
 function maybeShowHint(tab) {
@@ -161,6 +177,17 @@ async function refreshState() {
     // random idle event notification
     if (gains.event && !G.firstLoad) {
       toast(`⚡ ${gains.event.msg}`, gains.event.kind !== "good");
+    }
+    // offline raid notification
+    if (data.raid) {
+      showModal(`
+        <h2 class="red">// YOU'VE BEEN HACKED</h2>
+        <p class="small">While you were away <b>${data.raid.offline_hours}h</b>, an attacker breached your system.</p>
+        <div class="big red">−${fmt(data.raid.stolen)} credits</div>
+        <p class="dim small">Upgrade your <span class="green">Sentinel</span> firewall and buy antivirus in the Store to reduce future raids.
+        You can attempt a <span class="blue">trace-back</span> in the Identity tab to recover part of it.</p>
+        <button class="btn primary block mt" onclick="hideModal()">Secure my system</button>
+      `);
     }
     // achievement notifications (from any action response)
     if (data.achievements_unlocked) {
@@ -228,6 +255,8 @@ function render() {
   if (G.currentTab === "scripts") renderScripts();
   if (G.currentTab === "skills") renderSkills();
   if (G.currentTab === "loot") renderLoot();
+  if (G.currentTab === "store") renderStore();
+  if (G.currentTab === "bank") renderBank();
   if (G.currentTab === "prestige") renderPrestige();
   if (G.currentTab === "ranks") renderRanks();
 
@@ -811,6 +840,7 @@ async function setTitle(title) {
 function renderPrestige() {
   const s = G.state;
   const gain = s.prestige_gain;
+  renderDefense();
   $("prestige-content").innerHTML = `
     <p class="small dim">Burn your current identity and start over — but leave a permanent echo behind.
     You keep: <span class="green">reputation</span>, <span class="green">researched actions</span>,
@@ -913,6 +943,224 @@ async function renderRanks() {
     </tr>`).join("") || '<tr><td colspan="7" class="dim">No operators yet.</td></tr>';
 }
 
+// ---------- store -------------------------------------------------------------------
+
+function fmtDur(sec) {
+  sec = Math.max(0, Math.floor(sec));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
+async function renderStore() {
+  let data;
+  try { data = await api("/api/store"); } catch (e) { return; }
+  $("store-rotate").textContent = fmtDur(data.rotate_in);
+  $("store-bm-rotate").textContent = fmtDur(data.black_market_in);
+
+  const card = (i, isBM) => `
+    <div class="card rarity-card rarity-${i.rarity}">
+      <div class="row">
+        <div class="title"><span class="icon">${i.icon}</span><span class="rname">${esc(i.name)}</span>
+          <span class="rarity-tag">${i.rarity}</span>${i.owned ? '<span class="tag green">owned</span>' : ""}</div>
+      </div>
+      <div class="desc">${esc(i.desc)}</div>
+      <div class="row">
+        <span class="small ${data.credits >= i.price ? "green" : "red"}">${fmt(i.price)} cr</span>
+        <button class="btn small primary" onclick="buyStoreItem('${i.id}')"
+          ${data.credits < i.price ? "disabled" : ""}>Buy</button>
+      </div>
+    </div>`;
+
+  $("store-list").innerHTML = `<div class="inv-grid">${(data.stock || []).map(i => card(i, false)).join("")}</div>`;
+  $("store-bm-list").innerHTML = `<div class="inv-grid">${(data.black_market || []).map(i => card(i, true)).join("")}</div>`;
+
+  // sell duplicates
+  const s = G.state;
+  const inv = s.inventory || [];
+  const counts = {};
+  inv.forEach(i => { counts[i.id] = (counts[i.id] || 0) + 1; });
+  const sellable = inv.filter(i => counts[i.id] > 1 && !i.equipped && i.kind === "gear");
+  $("store-sell-list").innerHTML = sellable.length === 0
+    ? '<p class="dim small">No duplicate gear to sell. Win hacks to find more loot.</p>'
+    : `<div class="inv-grid">${sellable.map(i => `
+        <div class="card rarity-card rarity-${i.rarity}">
+          <div class="title"><span class="icon">${i.icon}</span><span class="rname">${esc(i.name)}</span></div>
+          <div class="row mt">
+            <span class="dim small">duplicate</span>
+            <button class="btn small" onclick="sellStoreItem('${i.uid}')">Sell</button>
+          </div>
+        </div>`).join("")}</div>`;
+}
+
+async function buyStoreItem(itemId) {
+  try {
+    const data = await api("/api/store/buy", "POST", { item_id: itemId });
+    if (data.state) G.state = data.state;
+    renderStore(); render();
+    if (data.ok) toast(`Bought ${data.item}.`);
+    else toast(data.error || "Purchase failed.", true);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function sellStoreItem(uid) {
+  try {
+    const data = await api("/api/store/sell", "POST", { uid });
+    if (data.state) G.state = data.state;
+    renderStore(); render();
+    if (data.ok) toast(`Sold ${data.item} for ${fmt(data.earned)} credits.`);
+    else toast(data.error || "Sale failed.", true);
+  } catch (e) { toast(e.message, true); }
+}
+
+// ---------- bank / codebreaker ---------------------------------------------------------
+
+let cbSelection = [];   // current code being entered
+
+async function renderBank() {
+  let data;
+  try { data = await api("/api/codebreaker"); } catch (e) { return; }
+  G._cbView = data;   // cache for cbPick/cbSubmit
+  $("cb-attempts").textContent = data.attempts_remaining_hour;
+  const el = $("bank-content");
+  const cb = data.active;
+
+  if (!cb) {
+    // start screen: choose a tier
+    const tiers = (data.tiers || []).map((t, i) => {
+      const locked = data.best_tier < i;
+      return `<button class="btn ${i === data.best_tier ? "primary" : ""}" onclick="cbStart(${i})"
+        ${locked || data.attempts_remaining_hour <= 0 ? "disabled" : ""}>
+        ${esc(t.label)} · ${t.digits} digits ${locked ? "🔒" : ""}</button>`;
+    }).join(" ");
+    el.innerHTML = `
+      <p class="small dim">Crack the vault code by deduction. After each guess you learn how many digits are
+      <span class="green">exact</span> (right digit, right place) and <span class="amber">partial</span> (right digit, wrong place).
+      Fewer attempts used = bigger reward. Max ${data.max_per_hour}/hour.</p>
+      <div class="flex mt">${tiers}</div>
+      ${data.attempts_remaining_hour <= 0 ? '<p class="red small mt">No heists left this hour. Come back later.</p>' : ""}`;
+    return;
+  }
+
+  // active / finished heist
+  const symbols = data.symbols.slice(0, cb.symbols);
+  const history = (cb.history || []).map(h => `
+    <div class="small" style="font-family:var(--mono)">
+      <span class="blue">${h.guess.join(" ")}</span> →
+      <span class="green">${h.exact} exact</span> · <span class="amber">${h.partial} partial</span>
+    </div>`).join("");
+
+  let inputHtml = "";
+  if (cb.status === "active") {
+    cbSelection = [];
+    inputHtml = `
+      <div class="mt">
+        <div class="small dim mb">Enter ${cb.digits} digits (symbols: ${symbols.join(" ")})</div>
+        <div class="flex" id="cb-display"></div>
+        <div class="flex mt" id="cb-symbols">
+          ${symbols.map(sym => `<button class="btn small" onclick="cbPick('${sym}')">${sym}</button>`).join("")}
+          <button class="btn small danger" onclick="cbClear()">Clear</button>
+          <button class="btn small primary" onclick="cbSubmit()">Guess ▸</button>
+        </div>
+        <div class="small dim mt">Attempts: ${cb.attempts_used}/${cb.attempts_max}</div>
+      </div>`;
+  } else {
+    const won = cb.status === "won";
+    inputHtml = `
+      <div class="center mt">
+        <p class="${won ? "green" : "red"}" style="font-size:1.1rem;font-weight:bold">
+          ${won ? "🔓 VAULT CRACKED" : "🔒 VAULT LOCKED DOWN"}</p>
+        <p class="small">The code was: <span class="blue" style="font-family:var(--mono)">${(cb.code || []).join(" ")}</span></p>
+        ${cb.reward ? `<p class="small green">+${fmt(cb.reward.credits)} credits · +${fmt(cb.reward.data)} data · +${fmt(cb.reward.xp)} xp</p>` : ""}
+        <button class="btn primary mt" onclick="cbClose()">Continue</button>
+      </div>`;
+  }
+
+  el.innerHTML = `
+    <div class="small dim mb">${esc(cb.tier_label)} · ${cb.digits} digits · ${cb.symbols} symbols</div>
+    <div class="hack-log" style="height:160px">${history || '<div class="dim">No guesses yet.</div>'}</div>
+    ${inputHtml}`;
+  renderCbDisplay();
+}
+
+function renderCbDisplay() {
+  const disp = $("cb-display");
+  if (!disp) return;
+  const cb = G.state && G.state.hack; // not used; length from bank view
+  disp.innerHTML = cbSelection.map(s => `<span class="tag blue" style="font-size:1rem;padding:4px 10px">${s}</span>`).join("")
+    || '<span class="dim small">_ _ _ _</span>';
+}
+
+function cbPick(sym) {
+  const data = G._cbView;
+  const maxLen = data && data.active ? data.active.digits : 4;
+  if (cbSelection.length < maxLen) { cbSelection.push(sym); renderCbDisplay(); }
+}
+function cbClear() { cbSelection = []; renderCbDisplay(); }
+
+async function cbStart(tier) {
+  try {
+    const data = await api("/api/codebreaker/start", "POST", { tier });
+    if (data.state) G.state = data.state;
+    G._cbView = data.view || data;
+    renderBank();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function cbSubmit() {
+  const view = G._cbView;
+  const need = view && view.active ? view.active.digits : cbSelection.length;
+  if (cbSelection.length !== need) { toast(`Enter exactly ${need} digits.`, true); return; }
+  try {
+    const data = await api("/api/codebreaker/guess", "POST", { guess: cbSelection });
+    if (data.state) G.state = data.state;
+    cbSelection = [];
+    G._cbView = data.view || data;
+    renderBank(); render();
+  } catch (e) { toast(e.message, true); }
+}
+
+async function cbClose() {
+  try {
+    await api("/api/codebreaker/abandon", "POST");
+    G._cbView = null;
+    await refreshState();
+    renderBank();
+  } catch (e) { toast(e.message, true); }
+}
+
+// ---------- defence ---------------------------------------------------------------------
+
+function renderDefense() {
+  const s = G.state;
+  const d = s.defense || {};
+  const raid = d.last_raid;
+  $("defense-content").innerHTML = `
+    Firewall: <span class="green">${d.firewall || 0}</span> ·
+    Antivirus: <span class="green">${d.antivirus || 0}</span><br>
+    Raid chance while offline: <span class="${(d.raid_chance_per_hour || 0) > 15 ? "red" : "amber"}">${d.raid_chance_per_hour || 0}%/hour</span><br>
+    Trace-back success: <span class="blue">${d.traceback_chance || 0}%</span>
+    ${raid ? `<div class="mt red">🚨 Last raid: −${fmt(raid.stolen)} credits stolen
+      ${raid.recovered ? `(recovered ${fmt(raid.recovered)})` : ""}
+      ${raid.traced_back ? "· traced" : ""}</div>` : '<div class="mt dim">No raids yet. Stay vigilant.</div>'}
+    <div class="dim mt">Upgrade the <span class="green">Sentinel</span> skill branch and buy antivirus/firewall gear in the Store to protect yourself.</div>
+  `;
+  const btn = $("traceback-btn");
+  const canTrace = raid && !raid.traced_back;
+  btn.disabled = !canTrace;
+  $("traceback-hint").textContent = canTrace ? ` (~${d.traceback_chance}% success)` : "";
+}
+
+async function doTraceback() {
+  try {
+    const data = await api("/api/defense/traceback", "POST");
+    if (data.state) G.state = data.state;
+    render();
+    if (data.ok && data.success) toast(`Trace-back success! Recovered ${fmt(data.recovered)} credits.`);
+    else if (data.ok) toast("Trace-back failed.", true);
+    else toast(data.error || "Failed.", true);
+  } catch (e) { toast(e.message, true); }
+}
+
 // ---------- tabs ---------------------------------------------------------------------------
 
 function switchTab(name) {
@@ -926,6 +1174,8 @@ function switchTab(name) {
   if (name === "scripts") renderScripts();
   if (name === "skills") renderSkills();
   if (name === "loot") renderLoot();
+  if (name === "store") renderStore();
+  if (name === "bank") renderBank();
   if (name === "prestige") renderPrestige();
   if (name === "ranks") renderRanks();
   maybeShowHint(name);

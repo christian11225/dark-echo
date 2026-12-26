@@ -45,6 +45,14 @@ def default_state() -> dict:
         # --- random enemy board ---
         "target_board": [],      # current list of random enemies
         "board_updated": 0,      # timestamp of last board generation
+        # --- defence ---
+        "last_raid": None,       # info about the most recent offline raid
+        # --- store purchases ---
+        "store_scripts": [],     # store-exclusive script ids owned
+        "store_exploits": [],    # store-exclusive exploit ids owned
+        # --- codebreaker bank heist ---
+        "cb_active": None,       # active heist puzzle state
+        "cb_window": {},         # {window, count} for the hourly heist limit
         # --- active hack session (or None) ---
         "hack": None,
         # --- stats / log ---

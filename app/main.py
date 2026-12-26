@@ -11,6 +11,7 @@ import os
 import time
 import logging
 import threading
+import random
 from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response, HTTPException, Depends
@@ -21,7 +22,9 @@ from pydantic import BaseModel
 from . import database as db
 from . import auth as auth_mod
 from .game import state as st
-from .game import engine, hack, loot as loot_mod, achievements as ach_mod, enemies as enemies_mod
+from .game import (engine, hack, loot as loot_mod, achievements as ach_mod,
+                   enemies as enemies_mod, defense as defense_mod,
+                   store as store_mod, codebreaker as cb_mod)
 from .game.content import (SCRIPTS, SKILLS, BRANCHES, ALL_ACTIONS,
                            available_targets, xp_for_level)
 
@@ -141,6 +144,11 @@ def with_state(user_id: int, fn):
             state["last_tick"] = now - engine.offline_cap_hours(state) * 3600
         gains = engine.tick(state, now)
 
+        # offline raid roll: if the player was away a while, they may get hacked
+        raid = None
+        if elapsed >= 900:  # only for absences of 15+ minutes
+            raid = defense_mod.roll_offline_raid(state, elapsed, random)
+
         result = fn(state)
         # achievements can unlock from any state change
         new_achievements = ach_mod.check_achievements(state)
@@ -150,6 +158,8 @@ def with_state(user_id: int, fn):
         else:
             payload, extra = result, {}
         payload.setdefault("gains", gains)
+        if raid:
+            payload["raid"] = raid
         if new_achievements:
             payload["achievements_unlocked"] = new_achievements
         payload.update(extra)
@@ -193,6 +203,14 @@ def public_state(state: dict, user: dict) -> dict:
         },
         "log": state.get("log", [])[:20],
         "hack": hack.get_hack_view(state),
+        "defense": {
+            "firewall": defense_mod.firewall_level(state),
+            "antivirus": defense_mod.antivirus_level(state),
+            "raid_chance_per_hour": round(defense_mod.raid_chance(state, 3600) * 100, 1),
+            "traceback_chance": round(defense_mod.traceback_chance(state) * 100, 0),
+            "last_raid": state.get("last_raid"),
+        },
+        "codebreaker_attempts": cb_mod.attempts_remaining_today(state),
         "offline_cap_hours": engine.offline_cap_hours(state),
         "turnstile_enabled": auth_mod.TURNSTILE_ENABLED,
     }
@@ -543,6 +561,91 @@ def api_hint_seen(body: HintBody, user: dict = Depends(current_user)):
         if body.hint_id not in seen:
             seen.append(body.hint_id)
         return {"ok": True}
+    return with_state(user["id"], fn)
+
+
+# --- defence API -----------------------------------------------------------------
+
+@app.post("/api/defense/traceback")
+def api_traceback(user: dict = Depends(current_user)):
+    def fn(s):
+        result = defense_mod.do_traceback(s, random)
+        return result, {"state": public_state(s, user)}
+    return with_state(user["id"], fn)
+
+
+# --- store API ---------------------------------------------------------------------
+
+@app.get("/api/store")
+def api_store(user: dict = Depends(current_user)):
+    state = db.load_game_state(user["id"]) or st.default_state()
+    state = st.migrate(state)
+    engine.tick(state)
+    return store_mod.get_stock(state)
+
+
+class StoreBuyBody(BaseModel):
+    item_id: str
+
+
+@app.post("/api/store/buy")
+def api_store_buy(body: StoreBuyBody, user: dict = Depends(current_user)):
+    def fn(s):
+        result = store_mod.buy_item(s, body.item_id)
+        return result, {"state": public_state(s, user)}
+    return with_state(user["id"], fn)
+
+
+class StoreSellBody(BaseModel):
+    uid: str
+
+
+@app.post("/api/store/sell")
+def api_store_sell(body: StoreSellBody, user: dict = Depends(current_user)):
+    def fn(s):
+        result = store_mod.sell_item(s, body.uid)
+        return result, {"state": public_state(s, user)}
+    return with_state(user["id"], fn)
+
+
+# --- codebreaker (bank heist) API ---------------------------------------------------
+
+@app.get("/api/codebreaker")
+def api_codebreaker(user: dict = Depends(current_user)):
+    state = db.load_game_state(user["id"]) or st.default_state()
+    state = st.migrate(state)
+    return cb_mod.get_view(state)
+
+
+class CBStartBody(BaseModel):
+    tier: int | None = None
+
+
+@app.post("/api/codebreaker/start")
+def api_cb_start(body: CBStartBody, user: dict = Depends(current_user)):
+    def fn(s):
+        result = cb_mod.start_heist(s, body.tier, random)
+        return result, {"state": public_state(s, user)}
+    return with_state(user["id"], fn)
+
+
+class CBGuessBody(BaseModel):
+    guess: list[str]
+
+
+@app.post("/api/codebreaker/guess")
+def api_cb_guess(body: CBGuessBody, user: dict = Depends(current_user)):
+    def fn(s):
+        result = cb_mod.make_guess(s, body.guess)
+        return result, {"state": public_state(s, user)}
+    return with_state(user["id"], fn)
+
+
+@app.post("/api/codebreaker/abandon")
+def api_cb_abandon(user: dict = Depends(current_user)):
+    def fn(s):
+        cb_mod.abandon_heist(s)
+        return {"ok": True}, {"state": public_state(s, user)}
     return with_state(user["id"], fn)
 
 

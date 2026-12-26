@@ -252,12 +252,26 @@ SKILLS = {
         "per_rank": 0.10, "effect": "xp_mult",
         "unlock_level": 5,
     },
+    # --- Sentinel: defence against being hacked yourself ---
+    "def_firewall": {
+        "name": "Personal Firewall", "branch": "sentinel", "max_rank": 10,
+        "desc": "-8% chance of being raided while offline per rank; improves trace-back.",
+        "per_rank": 1, "effect": "firewall",
+        "unlock_level": 2,
+    },
+    "def_av": {
+        "name": "Antivirus Suite", "branch": "sentinel", "max_rank": 5,
+        "desc": "-10% credits stolen per rank when raided.",
+        "per_rank": 1, "effect": "antivirus",
+        "unlock_level": 4,
+    },
 }
 
 BRANCHES = {
     "blackhat": {"name": "Black Hat", "color": "#ff5555", "icon": "🔴"},
     "ghost": {"name": "Ghost", "color": "#55aaff", "icon": "🔵"},
     "architect": {"name": "Architect", "color": "#ffcc55", "icon": "🟡"},
+    "sentinel": {"name": "Sentinel", "color": "#33ffaa", "icon": "🛡"},
 }
 
 # ---------------------------------------------------------------------------
