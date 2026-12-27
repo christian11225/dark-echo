@@ -45,7 +45,8 @@ s["last_tick"] = int(time.time()) - 3600  # 1 hour ago
 gains = engine.tick(s)
 check("tick elapsed ~3600", 3590 <= gains["elapsed"] <= 3610)
 check("tick earned credits", gains["credits"] > 0)
-check("offline cap default 8h", engine.offline_cap_hours(s) == 8)
+check("offline cap default 5h", engine.offline_cap_hours(s) == 5)
+check("offline rate is 60%", engine.OFFLINE_RATE == 0.6)
 
 print("== targets ==")
 targets = available_targets(1, 0, [])

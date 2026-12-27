@@ -167,9 +167,23 @@ def roll_rarity(tier: int, luck: float, rng: random.Random) -> str | None:
     return "common"
 
 
+def item_level_factor(level: int) -> float:
+    """Stat multiplier for an item's level. Level 1 = 1.0x, each level +30%."""
+    return 1.0 + 0.30 * (max(1, level) - 1)
+
+
+def item_price(base_price: int, level: int) -> int:
+    """Store price for an item at a given level — steep curve so high-level
+    gear costs dramatically more than low-level gear."""
+    return int(base_price * (1.55 ** (max(1, level) - 1)))
+
+
 def roll_item(tier: int, luck: float, rng: random.Random,
-              exclude_titles: set[str] | None = None) -> dict | None:
-    """Roll a concrete item drop for a hack win. Returns item instance or None."""
+              exclude_titles: set[str] | None = None,
+              player_level: int = 1) -> dict | None:
+    """Roll a concrete item drop for a hack win. Returns item instance or None.
+    Gear gets an item `level` that scales with the enemy tier / player level;
+    higher-level gear has proportionally stronger stats."""
     rarity = roll_rarity(tier, luck, rng)
     if rarity is None:
         return None
@@ -196,6 +210,13 @@ def roll_item(tier: int, luck: float, rng: random.Random,
         return None
     iid = rng.choice(candidates)
     item = ITEMS[iid]
+    # Item level: scales with enemy tier and player level, with some variance.
+    # Only gear gets levels; titles/caches are level-less.
+    if item["kind"] == "gear":
+        base_lvl = 1 + tier * 2 + max(0, (player_level - 1) // 4)
+        lvl = max(1, base_lvl + rng.randint(-1, 2))
+    else:
+        lvl = 1
     return {
         "uid": rng.randbytes(6).hex(),
         "id": iid,
@@ -205,6 +226,7 @@ def roll_item(tier: int, luck: float, rng: random.Random,
         "icon": item["icon"],
         "desc": item["desc"],
         "effect": item["effect"],
+        "level": lvl,
         "equipped": False,
     }
 
@@ -230,11 +252,15 @@ def apply_cache_item(state: dict, item: dict, target_loot: dict) -> dict:
 # ---------------------------------------------------------------------------
 
 def gear_bonus(state: dict, effect_key: str) -> float:
-    """Sum an effect across all equipped gear."""
+    """Sum an effect across all equipped gear, scaled by each item's level.
+    Higher-level gear gives proportionally stronger (or, for drawbacks,
+    larger) effects."""
     total = 0.0
     for item in state.get("inventory", []):
         if item.get("kind") == "gear" and item.get("equipped"):
-            total += item.get("effect", {}).get(effect_key, 0.0)
+            base = item.get("effect", {}).get(effect_key, 0.0)
+            if base:
+                total += base * item_level_factor(item.get("level", 1))
     return total
 
 

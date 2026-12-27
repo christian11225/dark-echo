@@ -97,15 +97,28 @@ def get_stock(state: dict) -> dict:
     next_rotate = int((now // (ROTATE_HOURS * 3600) + 1) * ROTATE_HOURS * 3600)
     next_bm = int((now // (BLACK_MARKET_ROTATE * 3600) + 1) * BLACK_MARKET_ROTATE * 3600)
 
-    def item_view(iid, table):
+    player_level = state.get("level", 1)
+
+    def item_view(iid, table, rng):
         it = table[iid]
         owned = _owned_count(state, iid, it)
-        return {**it, "id": iid, "owned": owned,
-                "affordable": state["credits"] >= it["price"]}
+        view = {**it, "id": iid, "owned": owned}
+        if it["kind"] == "gear":
+            # Gear in the store carries an item level that scales with the
+            # player's level (stable within a rotation via the seeded rng).
+            # Higher level = stronger stats AND a steeply higher price.
+            base_lvl = 1 + (player_level - 1) // 2
+            lvl = max(1, base_lvl + rng.randint(-1, 2))
+            price = loot_mod.item_price(it["price"], lvl)
+            view["level"] = lvl
+            view["base_price"] = it["price"]
+            view["price"] = price
+        view["affordable"] = state["credits"] >= view["price"]
+        return view
 
     return {
-        "stock": [item_view(i, STORE_ITEMS) for i in stock],
-        "black_market": [item_view(i, BLACK_MARKET_ITEMS) for i in black],
+        "stock": [item_view(i, STORE_ITEMS, rng) for i in stock],
+        "black_market": [item_view(i, BLACK_MARKET_ITEMS, bm_rng) for i in black],
         "rotate_in": next_rotate - int(now),
         "black_market_in": next_bm - int(now),
         "credits": int(state["credits"]),
@@ -126,22 +139,26 @@ def buy_item(state: dict, item_id: str) -> dict:
     table = {**STORE_ITEMS, **BLACK_MARKET_ITEMS}
     if item_id not in table:
         return {"ok": False, "error": "Item not in stock."}
-    item = table[item_id]
-    # check it's actually in the current rotation
+    # Use the *stock view* so the price/level match exactly what the player saw
+    # (gear prices scale with item level).
     stock = get_stock(state)
-    available = {i["id"] for i in stock["stock"] + stock["black_market"]}
-    if item_id not in available:
+    views = {i["id"]: i for i in stock["stock"] + stock["black_market"]}
+    if item_id not in views:
         return {"ok": False, "error": "Item not in current stock."}
-    if state["credits"] < item["price"]:
+    view = views[item_id]
+    item = table[item_id]
+    price = view["price"]
+    if state["credits"] < price:
         return {"ok": False, "error": "Not enough credits."}
 
-    state["credits"] -= item["price"]
+    state["credits"] -= price
     kind = item["kind"]
     if kind == "gear":
         state.setdefault("inventory", []).append({
             "uid": random.randbytes(6).hex(), "id": item_id, "name": item["name"],
             "rarity": item["rarity"], "kind": "gear", "icon": item["icon"],
-            "desc": item["desc"], "effect": item["effect"], "equipped": False,
+            "desc": item["desc"], "effect": item["effect"],
+            "level": view.get("level", 1), "equipped": False,
         })
     elif kind == "script":
         # Store scripts are statically defined in content.py (store_only=True).
@@ -156,8 +173,8 @@ def buy_item(state: dict, item_id: str) -> dict:
         # check (engine.is_action_unlocked) reads state["store_exploits"].
         if item_id not in state.setdefault("store_exploits", []):
             state["store_exploits"].append(item_id)
-    st.add_log(state, f"Bought {item['name']} for {item['price']} credits.", "market")
-    return {"ok": True, "item": item["name"], "spent": item["price"]}
+    st.add_log(state, f"Bought {item['name']} for {price} credits.", "market")
+    return {"ok": True, "item": item["name"], "spent": price}
 
 
 def sell_item(state: dict, uid: str) -> dict:
@@ -173,7 +190,9 @@ def sell_item(state: dict, uid: str) -> dict:
     if len(same) <= 1:
         return {"ok": False, "error": "Can't sell your only copy."}
     base = {"common": 100, "uncommon": 300, "rare": 900, "epic": 3000, "legendary": 12000}
-    price = int(base.get(item["rarity"], 100) * SELL_PRICES.get(item["rarity"], 0.3))
+    # sale value scales with the item's level, so high-level duplicates are worth more
+    level_mult = loot_mod.item_level_factor(item.get("level", 1))
+    price = int(base.get(item["rarity"], 100) * SELL_PRICES.get(item["rarity"], 0.3) * level_mult)
     state["credits"] += price
     state["inventory"] = [i for i in inv if i["uid"] != uid]
     st.add_log(state, f"Sold {item['name']} for {price} credits.", "market")

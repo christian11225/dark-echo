@@ -64,11 +64,14 @@ ce["modifier"] = "counter_ice"
 ce["firewall"] = 100000  # don't die
 ce["weaknesses"] = {}
 hack.start_hack(s2, ce["id"], enemy=ce)
-# use sqli twice in a row
+# use sqli twice in a row. Seed the global RNG so the new random mechanics
+# (zero-day, surges, trace variance) can't make this test flaky.
+random.seed(0)  # deterministic: no zero-day/surge interference
 s2["hack"]["ap"] = 10
 hack.perform_action(s2, "sqli")
 t1 = s2["hack"]["trace"]
 s2["hack"]["ap"] = 10
+random.seed(0)
 hack.perform_action(s2, "sqli")
 t2 = s2["hack"]["trace"]
 check("counter_ice adds extra trace on repeat", (t2 - t1) > 12)
@@ -83,6 +86,7 @@ he["firewall"] = 100000
 he["weaknesses"] = {}
 hack.start_hack(s3, he["id"], enemy=he)
 s3["hack"]["ap"] = 10
+random.seed(0)  # deterministic: no zero-day
 hack.perform_action(s3, "sqli")
 # sqli base trace 12, honeypot x2 = 24
 check("honeypot doubles trace", s3["hack"]["trace"] >= 20)
@@ -97,9 +101,11 @@ re["firewall"] = 5000
 re["weaknesses"] = {}
 hack.start_hack(s4, re["id"], enemy=re)
 s4["hack"]["ap"] = 10
+random.seed(0)  # deterministic
 hack.perform_action(s4, "sqli")
 fw_after_hit = s4["hack"]["firewall"]
 s4["hack"]["status"] = "active"
+random.seed(0)
 hack.end_turn(s4)
 check("regenerator repaired firewall", s4["hack"]["firewall"] > fw_after_hit)
 

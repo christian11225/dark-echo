@@ -323,13 +323,12 @@ async function renderTargets() {
 
   const enemyCard = (e) => {
     const mod = e.modifier && e.modifier !== "none";
-    const modInfo = mod ? e.modifier : null;
     const tierColor = TIER_COLORS[e.tier_label] || "#6a8a6a";
-    // estimate if it's beatable: compare firewall to a rough player damage output
+    const isCleared = cleared.has(e.id);
     return `
-      <div class="card">
+      <div class="card ${isCleared ? "cleared" : ""}" ${isCleared ? 'style="opacity:0.45"' : ""}>
         <div class="row">
-          <div class="title">${esc(e.name)}</div>
+          <div class="title">${esc(e.name)} ${isCleared ? '<span class="tag green">cleared</span>' : ""}</div>
           <span class="tag" style="color:${tierColor};border-color:${tierColor}">${e.tier_label}</span>
         </div>
         ${mod ? `<div class="small" style="color:var(--amber)">⚠ ${esc(e.desc)}</div>` : `<div class="desc">${esc(e.desc)}</div>`}
@@ -344,8 +343,10 @@ async function renderTargets() {
             <span class="tag blue">${fmt(e.loot.data)} data</span>
             <span class="tag">${fmt(e.loot.xp)} xp</span>
           </div>
-          <button class="btn small primary" onclick='startRandomHack(${JSON.stringify(e).replace(/'/g, "\\'")})'
-            ${hackActive ? "disabled" : ""}>Hack</button>
+          ${isCleared
+            ? `<button class="btn small" disabled>Cleared</button>`
+            : `<button class="btn small primary" onclick='startRandomHack(${JSON.stringify(e).replace(/'/g, "\\'")})'
+                ${hackActive ? "disabled" : ""}>Hack</button>`}
         </div>
       </div>`;
   };
@@ -509,17 +510,31 @@ function renderHack() {
       <button class="btn primary block mt" onclick="closeHack()">Continue</button>`;
   }
 
+  const actionMeta = (a) => {
+    let m = a.ap + " AP";
+    if (a.cooldown > 0) m += " · ⏳ " + a.cooldown;
+    if (a.damage) m += " · " + a.damage + " dmg · +" + a.trace + "% trace";
+    if (a.trace_reduce) m += " · -" + a.trace_reduce + "% trace";
+    return m;
+  };
+  const actionReason = (a) => (a.disabled && a.disabled_reason)
+    ? '<span class="ameta" style="color:var(--amber)">' + esc(a.disabled_reason) + "</span>"
+    : "";
+  const actionTitle = (a) => (a.disabled && a.disabled_reason) ? esc(a.disabled_reason) : "";
+
   const actionsHtml = h.status === "active" ? `
     <div class="ap-dots">${apDots}</div>
-    <div class="small center dim mb">${h.ap}/${h.ap_max} AP · Turn ${h.turn}/${h.turn_limit}</div>
+    <div class="small center dim mb">${h.ap}/${h.ap_max} AP · Turn ${h.turn}/${h.turn_limit}${
+      h.combo > 0 ? ` · <span style="color:var(--amber)">🔥 combo x${h.combo} (+${h.combo * 8}% dmg)</span>` : ""}</div>
+    <div class="small center dim mb" style="margin-top:-6px">Tip: wissel aanvallen af voor combo · herhalen bouwt resistentie op</div>
     <div class="action-grid">
       ${h.actions.map(a => `
         <button class="btn action-btn ${a.kind}" data-action="${a.id}"
-          onclick="hackAction('${a.id}')" ${a.disabled ? "disabled" : ""}>
+          onclick="hackAction('${a.id}')" ${a.disabled ? "disabled" : ""}
+          title="${actionTitle(a)}">
           <span class="aname">${esc(a.name)}</span>
-          <span class="ameta">${a.ap} AP${a.cooldown > 0 ? ` · ⏳ ${a.cooldown}` : ""}${
-            a.damage ? ` · ${a.damage} dmg · +${a.trace}% trace` : ""}${
-            a.trace_reduce ? ` · -${a.trace_reduce}% trace` : ""}</span>
+          <span class="ameta">${actionMeta(a)}</span>
+          ${actionReason(a)}
         </button>`).join("")}
     </div>
     <button class="btn block mt" onclick="endTurn()">End Turn ▸ (target counterattacks)</button>
@@ -720,9 +735,11 @@ const RARITY_COLORS = {
   epic: "#cc66ff", legendary: "#ffaa00",
 };
 
-function effectSummary(effect) {
+function effectSummary(effect, level) {
+  // Scale displayed stats by the item level so they match real in-game values.
+  const lf = level ? (1 + 0.30 * (Math.max(1, level) - 1)) : 1;
   const parts = [];
-  const pct = (v) => `${v >= 0 ? "+" : ""}${Math.round(v * 100)}%`;
+  const pct = (v) => `${v >= 0 ? "+" : ""}${Math.round(v * lf * 100)}%`;
   if (effect.loot_mult) parts.push(`${pct(effect.loot_mult)} loot`);
   if (effect.idle_mult) parts.push(`${pct(effect.idle_mult)} idle output`);
   if (effect.damage_mult) parts.push(`${pct(effect.damage_mult)} exploit damage`);
@@ -731,7 +748,15 @@ function effectSummary(effect) {
   if (effect.credits_mult_perm) parts.push(`${pct(effect.credits_mult_perm)} hack credits`);
   if (effect.data_mult_perm) parts.push(`${pct(effect.data_mult_perm)} data`);
   if (effect.all_mult) parts.push(`${pct(effect.all_mult)} ALL output`);
+  if (effect.firewall) parts.push(`+${Math.round(effect.firewall * lf)} firewall`);
+  if (effect.antivirus) parts.push(`+${Math.round(effect.antivirus * lf)} antivirus`);
+  if (effect.luck) parts.push(`+${(effect.luck * lf).toFixed(1)} luck`);
   return parts.join(", ");
+}
+
+function levelBadge(i) {
+  return (i.kind === "gear" && i.level && i.level > 1)
+    ? `<span class="tag amber">lvl ${i.level}</span>` : "";
 }
 
 async function renderLoot() {
@@ -757,11 +782,12 @@ async function renderLoot() {
       <div class="row">
         <div class="title"><span class="icon">${i.icon}</span><span class="rname">${esc(i.name)}</span>
           <span class="rarity-tag">${i.rarity}</span>
+          ${levelBadge(i)}
           ${i.equipped ? '<span class="equipped-badge">· equipped</span>' : ""}
         </div>
       </div>
       <div class="desc">${esc(i.desc)}</div>
-      ${i.kind === "gear" ? `<div class="small" style="color:${RARITY_COLORS[i.rarity]}">${esc(effectSummary(i.effect))}</div>` : ""}
+      ${i.kind === "gear" ? `<div class="small" style="color:${RARITY_COLORS[i.rarity]}">${esc(effectSummary(i.effect, i.level))}</div>` : ""}
       ${i.kind === "gear" ? `
         <div class="row mt">
           <button class="btn small ${i.equipped ? "danger" : "primary"}" onclick="equipItem('${i.uid}')">
@@ -965,11 +991,13 @@ async function renderStore() {
     <div class="card rarity-card rarity-${i.rarity}">
       <div class="row">
         <div class="title"><span class="icon">${i.icon}</span><span class="rname">${esc(i.name)}</span>
-          <span class="rarity-tag">${i.rarity}</span>${i.owned ? '<span class="tag green">owned</span>' : ""}</div>
+          <span class="rarity-tag">${i.rarity}</span>${levelBadge(i)}${i.owned ? '<span class="tag green">owned</span>' : ""}</div>
       </div>
       <div class="desc">${esc(i.desc)}</div>
+      ${i.kind === "gear" ? `<div class="small" style="color:${RARITY_COLORS[i.rarity]}">${esc(effectSummary(i.effect, i.level))}</div>` : ""}
       <div class="row">
-        <span class="small ${data.credits >= i.price ? "green" : "red"}">${fmt(i.price)} cr</span>
+        <span class="small ${data.credits >= i.price ? "green" : "red"}">${fmt(i.price)} cr${
+          i.base_price && i.price > i.base_price ? ` <span class="dim">(base ${fmt(i.base_price)})</span>` : ""}</span>
         <button class="btn small primary" onclick="buyStoreItem('${i.id}')"
           ${data.credits < i.price ? "disabled" : ""}>Buy</button>
       </div>

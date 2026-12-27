@@ -218,7 +218,7 @@ SKILLS = {
         "name": "Overclock", "branch": "blackhat", "max_rank": 5,
         "desc": "+1 max AP per rank during hacks.",
         "per_rank": 1, "effect": "ap_bonus",
-        "unlock_level": 6,
+        "unlock_level": 3,
     },
     "bh_crit": {
         "name": "Zero-Day Instinct", "branch": "blackhat", "max_rank": 5,

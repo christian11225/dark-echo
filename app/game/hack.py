@@ -58,6 +58,11 @@ def start_hack(state: dict, target_id: str, enemy: dict | None = None) -> dict:
         target = get_target(target_id)
     if not target:
         return {"ok": False, "error": "Unknown target."}
+    # Random board enemies are single-use: once cracked they're greyed out and
+    # the player must refresh the board for fresh targets. (Story targets can
+    # be re-hacked for practice.)
+    if target.get("is_random") and target.get("id") in state.get("cleared", []):
+        return {"ok": False, "error": "Target already cracked — refresh the board for new enemies."}
     if state["level"] < target.get("req_level", 1):
         return {"ok": False, "error": f"Requires level {target.get('req_level', 1)}."}
     if state["rep"] < target.get("req_rep", 0):
@@ -78,6 +83,10 @@ def start_hack(state: dict, target_id: str, enemy: dict | None = None) -> dict:
         "weaknesses_revealed": False,
         "details_revealed": False,
         "last_exploit": None,       # for counter_ice modifier
+        # anti-mindless: adaptive resistance + combo tracking
+        "attack_counts": {},        # aid -> times used on this target
+        "combo": 0,                 # consecutive *different* actions
+        "last_action": None,
         "log": [{"msg": f"Connecting to {target['name']}…", "kind": "info"},
                 {"msg": f"Firewall detected: {target['firewall']} units.", "kind": "info"}],
         "status": "active",
@@ -118,6 +127,7 @@ def get_hack_view(state: dict) -> dict | None:
         "turn_limit": h["turn_limit"],
         "ap": h["ap"],
         "ap_max": h["ap_max"],
+        "combo": h.get("combo", 0),
         "cooldowns": h["cooldowns"],
         "weaknesses": weaknesses if h["weaknesses_revealed"] else None,
         "log": h["log"][-30:],
@@ -137,17 +147,28 @@ def _available_actions(state: dict) -> list[dict]:
         if not engine.is_action_unlocked(state, aid):
             continue
         cd = h["cooldowns"].get(aid, 0)
+        ap_cost = a.get("ap", 1)
+        disabled = cd > 0 or h["ap"] < ap_cost or h["status"] != "active"
+        if h["status"] != "active":
+            reason = "Hack ended"
+        elif cd > 0:
+            reason = f"Cooldown ({cd})"
+        elif h["ap"] < ap_cost:
+            reason = f"Needs {ap_cost} AP (you have {h['ap']}) — train Overclock in Black Hat"
+        else:
+            reason = ""
         out.append({
             "id": aid,
             "name": a["name"],
             "desc": a["desc"],
             "kind": a["kind"],
-            "ap": a.get("ap", 1),
+            "ap": ap_cost,
             "cooldown": cd,
             "damage": a.get("damage"),
             "trace": a.get("trace"),
             "trace_reduce": a.get("trace_reduce"),
-            "disabled": cd > 0 or h["ap"] < a.get("ap", 1) or h["status"] != "active",
+            "disabled": disabled,
+            "disabled_reason": reason,
         })
     return out
 
@@ -200,6 +221,32 @@ def _do_exploit(state: dict, h: dict, target: dict, aid: str, a: dict):
                 * state.get("prestige_mult", 1.0))
     damage = a["damage"] * mult * dmg_mult
 
+    # --- Adaptive firewall: repeating the same exploit lets the target adapt.
+    # Each prior use of THIS action on THIS target builds resistance (-12% each,
+    # floor at 40% damage). Encourages rotating your attacks instead of spamming.
+    counts = h.setdefault("attack_counts", {})
+    times_used = counts.get(aid, 0)
+    resist_mult = max(0.40, 1.0 - 0.12 * times_used)
+    if times_used > 0:
+        damage *= resist_mult
+        if resist_mult < 1.0:
+            _hlog(h, f"🧱 The target has adapted to {a['name']} — damage x{resist_mult:.2f}", "warning")
+
+    # --- Combo: alternating to a *different* exploit builds a damage bonus
+    # (+8% per stack, max 5 = +40%). Repeating the same exploit resets it.
+    # Stealth/utility actions are "neutral": they pause but don't break combo.
+    last = h.get("last_action")
+    if last is not None:
+        if last != aid:
+            h["combo"] = min(5, h.get("combo", 0) + 1)
+        else:
+            h["combo"] = 0
+    combo_mult = 1.0 + 0.08 * h.get("combo", 0)
+    if h.get("combo", 0) > 0:
+        damage *= combo_mult
+    counts[aid] = times_used + 1
+    h["last_action"] = aid
+
     crit_chance = (st.skill_bonus(state, "crit_chance")
                    + loot_mod.gear_bonus(state, "crit_chance")
                    + (0.15 if h.get("details_revealed") else 0.0))  # Deep Scan buff
@@ -207,7 +254,14 @@ def _do_exploit(state: dict, h: dict, target: dict, aid: str, a: dict):
     if crit:
         damage *= 2.0
 
+    # Zero-day luck: small chance the exploit hits a raw memory flaw — triple
+    # damage and no trace at all. Rolled BEFORE damage is applied.
+    zero_day = random.random() < 0.06
+    if zero_day:
+        damage *= 3.0
+
     h["firewall"] -= damage
+
     # skill bonus lowers trace; gear bonus is signed (negative gear lowers, positive raises)
     trace_mult = max(0.2, 1.0 - st.skill_bonus(state, "trace_mult")
                      + loot_mod.gear_bonus(state, "trace_mult"))
@@ -224,21 +278,26 @@ def _do_exploit(state: dict, h: dict, target: dict, aid: str, a: dict):
         _hlog(h, f"🔁 Counter-ICE! Repeating {a['name']} triggers a counter (+{mod['counter_trace']}% trace)", "danger")
     h["last_exploit"] = aid
 
-    # mirror: reflect part of the damage back as trace
+    # mirror: reflect part of the attack back as extra trace
     if mod.get("reflect"):
-        reflected = mod["reflect"] * (damage / max(1.0, a["damage"]))
         trace_gain += int(a["trace"] * mod["reflect"])
         _hlog(h, f"🪞 Mirror reflects part of the attack (+{int(a['trace'] * mod['reflect'])}% trace)", "warning")
+
+    if zero_day:
+        trace_gain = 0.0
+        _hlog(h, f"⚡ ZERO-DAY! {a['name']} hits a raw memory flaw — triple damage, no trace!", "success")
 
     h["trace"] = min(TRACE_MAX, h["trace"] + trace_gain)
 
     weak_msg = f" (weakness! x{mult})" if mult > 1.0 else (f" (resisted x{mult})" if mult < 1.0 else "")
     crit_msg = " 💥 CRIT!" if crit else ""
-    _hlog(h, f"{a['name']} → {int(damage)} firewall damage{weak_msg}{crit_msg} "
+    combo_msg = f" 🔥combo x{h['combo']}" if h.get("combo", 0) > 0 else ""
+    _hlog(h, f"{a['name']} → {int(damage)} firewall damage{weak_msg}{crit_msg}{combo_msg} "
              f"(+{int(trace_gain)}% trace)", "exploit")
 
 
 def _do_stealth(state: dict, h: dict, aid: str, a: dict):
+    h["last_action"] = None  # neutral action: pauses but doesn't break combo
     stealth_mult = 1.0 + st.skill_bonus(state, "stealth_mult")
     reduce = a["trace_reduce"] * stealth_mult
     before = h["trace"]
@@ -248,6 +307,7 @@ def _do_stealth(state: dict, h: dict, aid: str, a: dict):
 
 
 def _do_utility(state: dict, h: dict, aid: str, a: dict):
+    h["last_action"] = None  # neutral action: pauses but doesn't break combo
     effect = a.get("effect")
     if effect == "reveal_weaknesses":
         h["weaknesses_revealed"] = True
@@ -281,15 +341,27 @@ def end_turn(state: dict) -> dict:
         trace_mult *= 0.85  # Deep Scan: -15% countermeasure trace
     if "trace_mult" in mod:
         trace_mult *= mod["trace_mult"]
-    gain = target.get("trace_rate", 5) * trace_mult
+    # random variance so you can't perfectly predict when you'll be traced
+    gain = target.get("trace_rate", 5) * trace_mult * random.uniform(0.75, 1.35)
     h["trace"] = min(TRACE_MAX, h["trace"] + gain)
     _hlog(h, f"— Turn {h['turn']} ends. Target countermeasures: +{int(gain)}% trace.", "turn")
+
+    # Countermeasure surge: the target gets lucky and spikes your trace hard.
+    if random.random() < 0.12:
+        surge = random.uniform(12, 26)
+        h["trace"] = min(TRACE_MAX, h["trace"] + surge)
+        _hlog(h, f"🚨 COUNTERMEASURE SURGE! The target spikes your trace +{int(surge)}%!", "danger")
 
     # regenerator: firewall repairs itself
     if mod.get("regen_pct"):
         regen = h["firewall_max"] * mod["regen_pct"]
         h["firewall"] = min(h["firewall_max"], h["firewall"] + regen)
         _hlog(h, f"♻ Regenerator repairs {int(regen)} firewall!", "warning")
+    elif random.random() < 0.07:
+        # surprise firewall patch (not stacking with the regenerator modifier)
+        patch = h["firewall_max"] * random.uniform(0.04, 0.09)
+        h["firewall"] = min(h["firewall_max"], h["firewall"] + patch)
+        _hlog(h, f"🛡 The target patches its firewall on the fly (+{int(patch)})!", "warning")
 
     h["turn"] += 1
     h["ap"] = h["ap_max"]
@@ -381,7 +453,8 @@ def _resolve(state: dict, h: dict, target: dict):
         tier = target.get("tier", 0)
         luck = st.skill_bonus(state, "luck") + loot_mod.gear_bonus(state, "luck")
         drop = loot_mod.roll_item(tier, luck, random,
-                                  exclude_titles=set(loot_mod.owned_titles(state)))
+                                  exclude_titles=set(loot_mod.owned_titles(state)),
+                                  player_level=state.get("level", 1))
         if drop:
             if drop["kind"] == "cache":
                 gained = loot_mod.apply_cache_item(state, drop, loot)

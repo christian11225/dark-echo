@@ -10,7 +10,11 @@ from .content import SCRIPTS, ALL_ACTIONS, SKILLS, xp_for_level
 from . import state as st
 from . import loot as loot_mod
 
-BASE_OFFLINE_HOURS = 8
+BASE_OFFLINE_HOURS = 5
+# Time beyond this threshold counts as "offline" and earns at a reduced rate,
+# so coming back after hours away doesn't make you instantly rich.
+OFFLINE_THRESHOLD_SECONDS = 300   # 5 minutes
+OFFLINE_RATE = 0.6                # offline time earns 60%
 HEAT_DECAY_PER_HOUR = 4.0       # heat lost per hour idle
 HEAT_MAX = 100.0
 
@@ -121,8 +125,14 @@ def tick(state: dict, now: int | None = None) -> dict:
     hours = elapsed / 3600.0
     state["heat"] = max(0.0, state.get("heat", 0.0) - HEAT_DECAY_PER_HOUR * hours)
 
-    credits = out["credits"] * elapsed
-    data = out["data"] * elapsed
+    # Offline time (beyond the threshold) earns at a reduced rate so a long
+    # absence doesn't dump a huge lump sum on the player.
+    if elapsed > OFFLINE_THRESHOLD_SECONDS:
+        effective = OFFLINE_THRESHOLD_SECONDS + (elapsed - OFFLINE_THRESHOLD_SECONDS) * OFFLINE_RATE
+    else:
+        effective = float(elapsed)
+    credits = out["credits"] * effective
+    data = out["data"] * effective
     state["credits"] += credits
     state["data"] += data
     state["total_earned"] = state.get("total_earned", 0.0) + credits
