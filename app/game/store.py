@@ -73,6 +73,111 @@ SELL_PRICES = {  # fraction of value when selling duplicates
     "common": 0.25, "uncommon": 0.3, "rare": 0.35, "epic": 0.4, "legendary": 0.5,
 }
 
+# --- Crypto Exchange: premium items bought ONLY with crypto (from Port Override).
+# These can NOT be bought with credits or data. Effects are permanent.
+CRYPTO_ITEMS = {
+    "crypto_ap_core": {
+        "name": "AP Core", "icon": "⚡", "price": 40,
+        "desc": "+1 permanent max AP in every hack. Stacks up to 3.",
+        "effect": {"ap_bonus": 1}, "max_owned": 3,
+    },
+    "crypto_overclock": {
+        "name": "Overclock Chip", "icon": "🧠", "price": 55,
+        "desc": "+10% permanent exploit damage. Stacks up to 5.",
+        "effect": {"damage_mult": 0.10}, "max_owned": 5,
+    },
+    "crypto_ghost_key": {
+        "name": "Ghost Key", "icon": "👻", "price": 50,
+        "desc": "-10% permanent trace gain. Stacks up to 3.",
+        "effect": {"trace_mult": -0.10}, "max_owned": 3,
+    },
+    "crypto_midas": {
+        "name": "Midas Protocol", "icon": "🤖", "price": 80,
+        "desc": "+15% permanent ALL output (idle + hacks). Stacks up to 3.",
+        "effect": {"all_mult": 0.15}, "max_owned": 3,
+    },
+    "crypto_luck": {
+        "name": "Loaded Dice", "icon": "🎲", "price": 45,
+        "desc": "+1 permanent luck (better drops). Stacks up to 3.",
+        "effect": {"luck": 1.0}, "max_owned": 3,
+    },
+    "crypto_title_phantom": {
+        "name": "Title: Phantom", "icon": "🎭", "price": 30,
+        "desc": "Exclusive cosmetic title 'Phantom'. Flex it on the leaderboard.",
+        "effect": {"title": "Phantom"}, "max_owned": 1,
+    },
+    "crypto_exploit_nemesis": {
+        "name": "Exploit: Nemesis", "icon": "☠️", "price": 120,
+        "desc": "Ultimate exploit: 1500 dmg, 20 trace, 3 AP, cd 4. Found nowhere else.",
+        "exploit": {"damage": 1500, "trace": 20, "ap": 3, "cooldown": 4},
+        "max_owned": 1,
+    },
+}
+
+
+def crypto_bonus(state: dict, effect_key: str) -> float:
+    """Sum a permanent effect across all owned crypto upgrades."""
+    total = 0.0
+    owned = state.get("crypto_upgrades", {})
+    for iid, count in owned.items():
+        if count <= 0:
+            continue
+        item = CRYPTO_ITEMS.get(iid)
+        if not item:
+            continue
+        total += item.get("effect", {}).get(effect_key, 0.0) * count
+    return total
+
+
+def get_crypto_stock(state: dict) -> dict:
+    """Crypto exchange view with owned counts and affordability."""
+    crypto = int(state.get("crypto", 0))
+    owned = state.get("crypto_upgrades", {})
+    items = []
+    for iid, it in CRYPTO_ITEMS.items():
+        count = owned.get(iid, 0)
+        maxed = count >= it.get("max_owned", 1)
+        items.append({
+            **it, "id": iid, "owned": count, "maxed": maxed,
+            "affordable": crypto >= it["price"] and not maxed,
+        })
+    return {"items": items, "crypto": crypto}
+
+
+def buy_crypto_item(state: dict, item_id: str) -> dict:
+    if item_id not in CRYPTO_ITEMS:
+        return {"ok": False, "error": "Unknown crypto item."}
+    item = CRYPTO_ITEMS[item_id]
+    owned = state.setdefault("crypto_upgrades", {})
+    count = owned.get(item_id, 0)
+    if count >= item.get("max_owned", 1):
+        return {"ok": False, "error": "Already at max stacks."}
+    price = item["price"]
+    if int(state.get("crypto", 0)) < price:
+        return {"ok": False, "error": f"Not enough crypto (need {price})."}
+
+    state["crypto"] = int(state.get("crypto", 0)) - price
+    kind = "exploit" if "exploit" in item else ("title" if item.get("effect", {}).get("title") else "upgrade")
+    if kind == "exploit":
+        # Nemesis is statically defined in content.py (store_only=True).
+        # Buying only records ownership; is_action_unlocked reads store_exploits.
+        state.setdefault("store_exploits", [])
+        if item_id not in state["store_exploits"]:
+            state["store_exploits"].append(item_id)
+        owned[item_id] = 1
+    elif kind == "title":
+        owned[item_id] = 1
+        # titles live in inventory so the existing title system can use them
+        state.setdefault("inventory", []).append({
+            "uid": random.randbytes(6).hex(), "id": item_id, "name": item["name"],
+            "rarity": "legendary", "kind": "title", "icon": item["icon"],
+            "desc": item["desc"], "effect": item["effect"], "level": 1, "equipped": False,
+        })
+    else:
+        owned[item_id] = count + 1
+    st.add_log(state, f"Bought {item['name']} for {price} crypto.", "market")
+    return {"ok": True, "item": item["name"], "spent": price}
+
 
 def _window_seed(hours: int, salt: str = "") -> int:
     return int(time.time() // (hours * 3600)) + hash(salt) % 100000

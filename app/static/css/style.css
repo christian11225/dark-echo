@@ -354,3 +354,17 @@ table.admin th { color: var(--text-dim); text-transform: uppercase; font-size: 0
 .secret-key { font-size: 0.75rem; color: var(--amber); word-break: break-all; text-align: center;
   background: var(--bg-panel2); border: 1px solid var(--border); border-radius: 6px; padding: 8px; margin-top: 8px; }
 .tag.dim { color: var(--text-dim); border-color: var(--border); }
+
+/* ---------- port override grid ---------- */
+.pg-grid { display: grid; gap: 8px; max-width: 360px; margin: 12px auto; }
+.pg-cell {
+  aspect-ratio: 1; font-size: 1.6rem; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--border); background: var(--bg-panel2); color: var(--text-dim);
+  transition: all 0.12s; display: flex; align-items: center; justify-content: center;
+  min-height: 52px;
+}
+.pg-cell.open { background: rgba(255,85,85,0.18); border-color: var(--red); color: var(--red);
+  box-shadow: 0 0 12px rgba(255,85,85,0.25); }
+.pg-cell.shut { background: rgba(51,255,102,0.08); border-color: var(--green-dim); color: var(--green-dim); }
+.pg-cell:hover { transform: scale(1.06); }
+.pg-cell:active { transform: scale(0.94); }

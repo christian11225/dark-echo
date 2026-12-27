@@ -9,6 +9,7 @@ import random
 from .content import SCRIPTS, ALL_ACTIONS, SKILLS, xp_for_level
 from . import state as st
 from . import loot as loot_mod
+from . import store as store_mod
 
 BASE_OFFLINE_HOURS = 5
 # Time beyond this threshold counts as "offline" and earns at a reduced rate,
@@ -25,7 +26,8 @@ def script_output(state: dict) -> dict:
     """Current per-second output of all owned scripts: {'credits': x, 'data': y}."""
     idle_mult = (1.0 + st.skill_bonus(state, "idle_mult")
                  + loot_mod.gear_bonus(state, "idle_mult")
-                 + loot_mod.gear_bonus(state, "all_mult")) * state.get("prestige_mult", 1.0)
+                 + loot_mod.gear_bonus(state, "all_mult")
+                 + store_mod.crypto_bonus(state, "all_mult")) * state.get("prestige_mult", 1.0)
     out = {"credits": 0.0, "data": 0.0}
     for sid, count in state.get("scripts", {}).items():
         if count <= 0:

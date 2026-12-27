@@ -73,6 +73,13 @@ EXPLOITS = {
         "unlock_level": 1, "research_cost": 0, "kind": "exploit",
         "store_only": True,
     },
+    "crypto_exploit_nemesis": {
+        "name": "Nemesis",
+        "desc": "Ultimate crypto-exclusive exploit. Devastating but loud.",
+        "damage": 1500, "trace": 20, "ap": 3, "cooldown": 4,
+        "unlock_level": 1, "research_cost": 0, "kind": "exploit",
+        "store_only": True,
+    },
 }
 
 # ---------------------------------------------------------------------------

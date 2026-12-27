@@ -22,6 +22,7 @@
   <div class="resbar" id="resbar">
     <div class="res"><div class="label">Credits</div><div class="value" id="res-credits">0</div><div class="sub" id="rate-credits"></div></div>
     <div class="res"><div class="label">Data</div><div class="value" id="res-data">0</div><div class="sub" id="rate-data"></div></div>
+    <div class="res"><div class="label">₿ Crypto</div><div class="value" id="res-crypto" style="color:var(--amber)">0</div><div class="sub" id="res-crypto-sub"></div></div>
     <div class="res xp"><div class="label">Level <span id="res-level">1</span></div><div class="value" id="res-xp">0</div>
       <div class="xpbar"><div id="xpbar-fill" style="width:0%"></div></div></div>
     <div class="res"><div class="label">Reputation</div><div class="value" id="res-rep">0</div><div class="sub" id="res-prestige"></div></div>
@@ -39,6 +40,7 @@
     <button data-tab="loot">Loot<span class="tab-badge hidden" id="loot-badge"></span></button>
     <button data-tab="store">Store</button>
     <button data-tab="bank">🏦 Bank</button>
+    <button data-tab="ports">🔌 Ports</button>
     <button data-tab="prestige">Identity</button>
     <button data-tab="ranks">Ranks</button>
   </nav>
@@ -135,6 +137,11 @@
       <h2 style="color:var(--amber)">// BLACK MARKET <span class="dim">— ultra-rare · rotates every 12h · next in <span id="store-bm-rotate">–</span></span></h2>
       <div id="store-bm-list"></div>
     </div>
+    <div class="panel" style="border-color:var(--blue)">
+      <h2 style="color:var(--blue)">// ₿ CRYPTO EXCHANGE <span class="dim">— premium gear bought only with crypto (earn it in 🔌 Ports)</span></h2>
+      <p class="dim small mb">Permanent upgrades and exclusives that credits &amp; data cannot buy. Your balance: <span class="amber" id="crypto-balance">0</span> ₿</p>
+      <div id="crypto-list"></div>
+    </div>
     <div class="panel">
       <h2>// SELL DUPLICATES</h2>
       <p class="dim small mb">Sell spare gear for credits (your equipped & only copies are protected).</p>
@@ -148,6 +155,17 @@
     <div class="panel">
       <h2>// BANK HEIST <span class="dim">— crack the vault code · <span id="cb-attempts"></span> heists left this hour</span></h2>
       <div id="bank-content"></div>
+    </div>
+  </section>
+
+  <!-- PORT OVERRIDE / FIREWALL GRID -->
+  <section id="tab-ports" class="tab-page hidden">
+    <div class="hint-box hidden" id="hint-ports"></div>
+    <div class="panel" style="border-color:var(--blue)">
+      <h2 style="color:var(--blue)">// PORT OVERRIDE <span class="dim">— crash the firewall · <span id="pg-attempts"></span> grids left this hour</span></h2>
+      <p class="dim small mb">Click a port to toggle it <b>and its neighbours</b>. Shut <b>every</b> port to crash the firewall.
+      Fewer moves than par = more <span class="amber">₿ crypto</span>. Crypto buys permanent upgrades in the Store's ₿ Exchange.</p>
+      <div id="ports-content"></div>
     </div>
   </section>
 

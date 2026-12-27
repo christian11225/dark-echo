@@ -14,6 +14,7 @@ from . import engine
 from . import loot as loot_mod
 from . import achievements as ach_mod
 from . import enemies as enemies_mod
+from . import store as store_mod
 
 TRACE_MAX = 100.0
 BASE_AP = 3
@@ -68,7 +69,8 @@ def start_hack(state: dict, target_id: str, enemy: dict | None = None) -> dict:
     if state["rep"] < target.get("req_rep", 0):
         return {"ok": False, "error": f"Requires {target.get('req_rep', 0)} reputation."}
 
-    ap_max = BASE_AP + int(st.skill_bonus(state, "ap_bonus"))
+    ap_max = (BASE_AP + int(st.skill_bonus(state, "ap_bonus"))
+              + int(store_mod.crypto_bonus(state, "ap_bonus")))
     state["hack"] = {
         "target_id": target_id,
         "enemy": target if enemy is not None else None,   # store random enemies inline
@@ -217,7 +219,8 @@ def _do_exploit(state: dict, h: dict, target: dict, aid: str, a: dict):
     weaknesses = _shuffled_weaknesses(h, target)
     mult = weaknesses.get(aid, 1.0)
     dmg_mult = ((1.0 + st.skill_bonus(state, "damage_mult")
-                 + loot_mod.gear_bonus(state, "damage_mult"))
+                 + loot_mod.gear_bonus(state, "damage_mult")
+                 + store_mod.crypto_bonus(state, "damage_mult"))
                 * state.get("prestige_mult", 1.0))
     damage = a["damage"] * mult * dmg_mult
 
@@ -264,7 +267,8 @@ def _do_exploit(state: dict, h: dict, target: dict, aid: str, a: dict):
 
     # skill bonus lowers trace; gear bonus is signed (negative gear lowers, positive raises)
     trace_mult = max(0.2, 1.0 - st.skill_bonus(state, "trace_mult")
-                     + loot_mod.gear_bonus(state, "trace_mult"))
+                     + loot_mod.gear_bonus(state, "trace_mult")
+                     + store_mod.crypto_bonus(state, "trace_mult"))
     # honeypot: trace rises 2x as fast
     if "trace_mult" in mod:
         trace_mult *= mod["trace_mult"]
@@ -419,7 +423,8 @@ def _resolve(state: dict, h: dict, target: dict):
         # gear bonuses: flat loot mult + credit-specific mult + all_mult
         gear_loot = loot_mod.gear_bonus(state, "loot_mult")
         gear_credits = loot_mod.gear_bonus(state, "credits_mult_perm")
-        gear_all = loot_mod.gear_bonus(state, "all_mult")
+        gear_all = (loot_mod.gear_bonus(state, "all_mult")
+                    + store_mod.crypto_bonus(state, "all_mult"))
         bonus = 1.0 + ghost_bonus + gear_loot + gear_all
         credit_bonus = bonus + gear_credits
 
@@ -451,7 +456,8 @@ def _resolve(state: dict, h: dict, target: dict):
 
         # --- rarity drop roll ---
         tier = target.get("tier", 0)
-        luck = st.skill_bonus(state, "luck") + loot_mod.gear_bonus(state, "luck")
+        luck = (st.skill_bonus(state, "luck") + loot_mod.gear_bonus(state, "luck")
+                + store_mod.crypto_bonus(state, "luck"))
         drop = loot_mod.roll_item(tier, luck, random,
                                   exclude_titles=set(loot_mod.owned_titles(state)),
                                   player_level=state.get("level", 1))

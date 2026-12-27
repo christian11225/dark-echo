@@ -26,7 +26,8 @@ from . import emailer
 from .game import state as st
 from .game import (engine, hack, loot as loot_mod, achievements as ach_mod,
                    enemies as enemies_mod, defense as defense_mod,
-                   store as store_mod, codebreaker as cb_mod)
+                   store as store_mod, codebreaker as cb_mod,
+                   portgrid as pg_mod)
 from .game.content import (SCRIPTS, SKILLS, BRANCHES, ALL_ACTIONS,
                            available_targets, xp_for_level)
 
@@ -200,6 +201,7 @@ def public_state(state: dict, user: dict) -> dict:
         "resources": {
             "credits": int(state["credits"]),
             "data": int(state["data"]),
+            "crypto": int(state.get("crypto", 0)),
             "xp": state["xp"],
             "xp_need": xp_need,
             "level": state["level"],
@@ -828,6 +830,69 @@ def api_cb_guess(body: CBGuessBody, user: dict = Depends(full_user)):
 def api_cb_abandon(user: dict = Depends(full_user)):
     def fn(s):
         cb_mod.abandon_heist(s)
+        return {"ok": True}, {"state": public_state(s, user)}
+    return with_state(user["id"], fn)
+
+
+# --- crypto exchange API ---------------------------------------------------------------
+
+@app.get("/api/crypto/store")
+def api_crypto_store(user: dict = Depends(full_user)):
+    state = db.load_game_state(user["id"]) or st.default_state()
+    state = st.migrate(state)
+    return store_mod.get_crypto_stock(state)
+
+
+class CryptoBuyBody(BaseModel):
+    item_id: str
+
+
+@app.post("/api/crypto/buy")
+def api_crypto_buy(body: CryptoBuyBody, user: dict = Depends(full_user)):
+    def fn(s):
+        result = store_mod.buy_crypto_item(s, body.item_id)
+        return result, {"state": public_state(s, user)}
+    return with_state(user["id"], fn)
+
+
+# --- port override (firewall grid) API -------------------------------------------------
+
+@app.get("/api/portgrid")
+def api_portgrid(user: dict = Depends(full_user)):
+    state = db.load_game_state(user["id"]) or st.default_state()
+    state = st.migrate(state)
+    return pg_mod.get_view(state)
+
+
+class PGStartBody(BaseModel):
+    tier: int | None = None
+
+
+@app.post("/api/portgrid/start")
+def api_pg_start(body: PGStartBody, user: dict = Depends(full_user)):
+    def fn(s):
+        result = pg_mod.start_puzzle(s, body.tier, random)
+        return result, {"state": public_state(s, user)}
+    return with_state(user["id"], fn)
+
+
+class PGClickBody(BaseModel):
+    r: int
+    c: int
+
+
+@app.post("/api/portgrid/click")
+def api_pg_click(body: PGClickBody, user: dict = Depends(full_user)):
+    def fn(s):
+        result = pg_mod.click(s, body.r, body.c)
+        return result, {"state": public_state(s, user)}
+    return with_state(user["id"], fn)
+
+
+@app.post("/api/portgrid/abandon")
+def api_pg_abandon(user: dict = Depends(full_user)):
+    def fn(s):
+        pg_mod.abandon(s)
         return {"ok": True}, {"state": public_state(s, user)}
     return with_state(user["id"], fn)
 

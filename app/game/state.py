@@ -19,6 +19,8 @@ def default_state() -> dict:
         # --- resources ---
         "credits": 0.0,
         "data": 0.0,
+        "crypto": 0,             # premium currency from the Port Override grid
+        "crypto_upgrades": {},   # crypto item_id -> stacks owned (permanent bonuses)
         "xp": 0,
         "level": 1,
         "rep": 0,

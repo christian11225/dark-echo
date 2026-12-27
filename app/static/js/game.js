@@ -145,6 +145,15 @@ const HINTS = {
            <p class="mt">Use the hints to narrow it down. Fewer attempts = bigger reward.
            Limited to <span class="amber">3 heists per hour</span>, but the loot beats normal hacking.</p>`,
   },
+  ports: {
+    title: "// PORT OVERRIDE (FIREWALL GRID)",
+    html: `<p>A <span class="blue">Lights-Out</span> puzzle. Clicking a port toggles it
+           <b>and its direct neighbours</b>. Shut <b>every</b> port (all green ○) to crash the firewall.</p>
+           <p class="mt">Solve in fewer moves than <span class="amber">par</span> for bonus
+           <span class="amber">₿ crypto</span> — a premium currency for the Store's
+           <span class="blue">₿ Exchange</span> (permanent upgrades credits can't buy).
+           Limited to <span class="amber">5 grids per hour</span>.</p>`,
+  },
 };
 
 function maybeShowHint(tab) {
@@ -236,6 +245,8 @@ function render() {
   $("res-credits").textContent = fmt(r.credits);
   $("rate-credits").textContent = s.rates.credits > 0 ? `+${fmt(s.rates.credits)}/s` : "";
   $("res-data").textContent = fmt(r.data);
+  $("res-crypto").textContent = fmt(r.crypto || 0);
+  $("res-crypto-sub").textContent = (r.crypto || 0) > 0 ? "premium currency" : "earn via Port Override";
   $("rate-data").textContent = s.rates.data > 0 ? `+${fmt(s.rates.data)}/s` : "";
   $("res-level").textContent = r.level;
   $("res-xp").textContent = `${fmt(r.xp)} / ${fmt(r.xp_need)}`;
@@ -261,6 +272,7 @@ function render() {
   if (G.currentTab === "loot") renderLoot();
   if (G.currentTab === "store") renderStore();
   if (G.currentTab === "bank") renderBank();
+  if (G.currentTab === "ports") renderPorts();
   if (G.currentTab === "prestige") renderPrestige();
   if (G.currentTab === "ranks") renderRanks();
 
@@ -1022,6 +1034,7 @@ async function renderStore() {
             <button class="btn small" onclick="sellStoreItem('${i.uid}')">Sell</button>
           </div>
         </div>`).join("")}</div>`;
+  renderCryptoExchange();
 }
 
 async function buyStoreItem(itemId) {
@@ -1047,6 +1060,98 @@ async function sellStoreItem(uid) {
 // ---------- bank / codebreaker ---------------------------------------------------------
 
 let cbSelection = [];   // current code being entered
+
+// ---------- port override (firewall grid) -------------------------------------------------
+
+async function renderPorts() {
+  let data;
+  try { data = await api("/api/portgrid"); } catch (e) { return; }
+  $("pg-attempts").textContent = data.attempts_remaining;
+  const el = $("ports-content");
+  const act = data.active;
+
+  if (!act) {
+    const tiers = (data.tiers || []).map((t, i) => {
+      const locked = !t.unlocked;
+      return `<button class="btn ${i === data.best_tier ? "primary" : ""}" onclick="pgStart(${i})"
+        ${locked || data.attempts_remaining <= 0 ? "disabled" : ""}>
+        ${esc(t.label)} · ${t.size}x${t.size} · ${t.crypto}₿ ${locked ? "🔒" : ""}</button>`;
+    }).join(" ");
+    el.innerHTML = `
+      <div class="flex mt">${tiers}</div>
+      ${data.attempts_remaining <= 0 ? '<p class="red small mt">No grids left this hour. Come back later.</p>' : ""}`;
+    return;
+  }
+
+  // active grid
+  const size = act.size;
+  let cells = "";
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      const open = act.grid[r][c] === 1;
+      cells += `<button class="pg-cell ${open ? "open" : "shut"}" onclick="pgClick(${r},${c})"
+        aria-label="port ${r}-${c}">${open ? "◉" : "○"}</button>`;
+    }
+  }
+  el.innerHTML = `
+    <div class="small mb">${esc(act.tier_label)} · Moves: <b>${act.moves}</b> / par ${act.par} ·
+      potential: <span class="amber">${act.crypto_potential}₿</span></div>
+    <div class="pg-grid" style="grid-template-columns:repeat(${size},1fr)">${cells}</div>
+    <div class="flex mt">
+      <button class="btn small danger" onclick="pgAbandon()">Abandon</button>
+    </div>`;
+}
+
+async function pgStart(tier) {
+  const r = await api("/api/portgrid/start", "POST", { tier });
+  if (r.ok === false) { toast(r.error || "Cannot start", true); }
+  await refreshState(); renderPorts();
+}
+async function pgClick(r, c) {
+  const res = await api("/api/portgrid/click", "POST", { r, c });
+  if (res.solved) {
+    toast(`Firewall crashed! +${res.earned}₿ crypto (moves ${res.moves}/${res.par})`);
+    await refreshState();
+  }
+  renderPorts();
+}
+async function pgAbandon() {
+  await api("/api/portgrid/abandon", "POST");
+  renderPorts();
+}
+
+// ---------- crypto exchange -------------------------------------------------
+
+async function renderCryptoExchange() {
+  let data;
+  try { data = await api("/api/crypto/store"); } catch (e) { return; }
+  const bal = $("crypto-balance");
+  if (bal) bal.textContent = fmt(data.crypto);
+  const el = $("crypto-list");
+  if (!el) return;
+  el.innerHTML = `<div class="inv-grid">${(data.items || []).map(i => `
+    <div class="card rarity-card" style="border-color:var(--blue)">
+      <div class="row">
+        <div class="title"><span class="icon">${i.icon}</span><span class="rname">${esc(i.name)}</span>
+          ${i.owned ? `<span class="tag blue">${i.owned}/${i.max_owned || 1}</span>` : ""}</div>
+      </div>
+      <div class="desc">${esc(i.desc)}</div>
+      <div class="row">
+        <span class="small ${data.crypto >= i.price && !i.maxed ? "amber" : "red"}">${i.price}₿</span>
+        <button class="btn small primary" onclick="buyCrypto('${i.id}')"
+          ${!i.affordable ? "disabled" : ""}>${i.maxed ? "Maxed" : "Buy"}</button>
+      </div>
+    </div>`).join("")}</div>`;
+}
+
+async function buyCrypto(id) {
+  const r = await api("/api/crypto/buy", "POST", { item_id: id });
+  if (r.ok === false) { toast(r.error || "Purchase failed", true); }
+  else { toast(`Bought ${r.item} for ${r.spent}₿`); }
+  await refreshState();
+  renderCryptoExchange();
+  if (G.currentTab === "store") renderStore();
+}
 
 async function renderBank() {
   let data;
@@ -1211,6 +1316,7 @@ function switchTab(name) {
   if (name === "loot") renderLoot();
   if (name === "store") renderStore();
   if (name === "bank") renderBank();
+  if (name === "ports") renderPorts();
   if (name === "prestige") renderPrestige();
   if (name === "ranks") renderRanks();
   maybeShowHint(name);
