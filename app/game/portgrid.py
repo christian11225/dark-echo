@@ -176,3 +176,112 @@ def click(state: dict, r: int, c: int) -> dict:
 
 def abandon(state: dict):
     state["pg_active"] = None
+
+
+# --- solver (Gaussian elimination over GF(2)) ---------------------------------------
+
+def solve_grid(grid, size: int, maximize_bruteforce: int = 22):
+    """Return a list of (r, c) clicks that solves the grid, or None if unsolvable.
+    Uses Gaussian elimination over GF(2). If the number of free variables is small,
+    picks the solution with the FEWEST clicks (best for the par bonus)."""
+    n = size * size
+
+    def idx(r, c):
+        return r * size + c
+
+    # Build augmented rows as bitmasks: bits 0..n-1 = variables, bit n = rhs.
+    # Equation for cell i: sum of x[j] over j that toggle i  ==  grid[i]  (mod 2).
+    rows = []
+    for r in range(size):
+        for c in range(size):
+            mask = 0
+            for (rr, cc) in _neighbours(size, r, c):
+                mask |= 1 << idx(rr, cc)
+            if grid[r][c] & 1:
+                mask |= 1 << n  # rhs bit
+            rows.append(mask)
+
+    # Gauss elimination.
+    pivot_col_of_row = {}
+    row = 0
+    for col in range(n):
+        # find a row >= row with bit col set
+        piv = None
+        for r2 in range(row, n):
+            if (rows[r2] >> col) & 1:
+                piv = r2
+                break
+        if piv is None:
+            continue  # free variable
+        rows[row], rows[piv] = rows[piv], rows[row]
+        # eliminate this column from all other rows
+        for r2 in range(n):
+            if r2 != row and ((rows[r2] >> col) & 1):
+                rows[r2] ^= rows[row]
+        pivot_col_of_row[row] = col
+        row += 1
+        if row == n:
+            break
+
+    # Check inconsistency: a row with no variable bits but rhs = 1.
+    var_mask = (1 << n) - 1
+    for r2 in range(n):
+        if (rows[r2] & var_mask) == 0 and ((rows[r2] >> n) & 1):
+            return None  # unsolvable
+
+    pivot_cols = set(pivot_col_of_row.values())
+    free_cols = [c for c in range(n) if c not in pivot_cols]
+
+    # Build a particular solution given an assignment of free variables.
+    def build_solution(free_assign: int):
+        x = [0] * n
+        for i, c in enumerate(free_cols):
+            if (free_assign >> i) & 1:
+                x[c] = 1
+        # back-substitute pivot rows (each pivot row now has exactly its pivot col
+        # plus free cols). Process in reverse.
+        for r2 in sorted(pivot_col_of_row.keys(), reverse=True):
+            col = pivot_col_of_row[r2]
+            # value = rhs XOR sum of (other set bits in row & x)
+            rowmask = rows[r2] & var_mask
+            # remove the pivot bit itself
+            rest = rowmask & ~(1 << col)
+            s = 0
+            m = rest
+            while m:
+                lsb = m & (-m)
+                j = lsb.bit_length() - 1
+                s ^= x[j]
+                m ^= lsb
+            rhs = (rows[r2] >> n) & 1
+            x[col] = rhs ^ s
+        return x
+
+    # If few free variables, brute-force them for the minimal-click solution.
+    if len(free_cols) <= maximize_bruteforce:
+        best = None
+        for assign in range(1 << len(free_cols)):
+            x = build_solution(assign)
+            clicks = sum(x)
+            if best is None or clicks < sum(best):
+                best = x
+        x = best
+    else:
+        x = build_solution(0)
+
+    if x is None:
+        return None
+    clicks = [(i // size, i % size) for i in range(n) if x[i]]
+    return clicks
+
+
+def hint(state: dict) -> dict:
+    """Return the next recommended click(s) for the active puzzle."""
+    active = state.get("pg_active")
+    if not active:
+        return {"ok": False, "error": "No active grid."}
+    sol = solve_grid(active["grid"], active["size"])
+    if sol is None:
+        return {"ok": False, "error": "No solution found (should not happen)."}
+    return {"ok": True, "clicks": sol, "count": len(sol),
+            "moves": active["moves"], "par": active["par"]}

@@ -1220,14 +1220,16 @@ async function renderPorts() {
 
   // active grid
   const size = act.size;
+  const hintSet = new Set(G._pgHint || []);
   let cells = "";
   let openCount = 0;
   for (let r = 0; r < size; r++) {
     for (let c = 0; c < size; c++) {
       const open = act.grid[r][c] === 1;
       if (open) openCount++;
-      cells += `<button class="pg-cell ${open ? "open" : "shut"}" onclick="pgClick(${r},${c})"
-        aria-label="port ${r}-${c}">${open ? "◉" : "○"}</button>`;
+      const isHint = hintSet.has(r + "," + c);
+      cells += `<button class="pg-cell ${open ? "open" : "shut"} ${isHint ? "hint" : ""}" onclick="pgClick(${r},${c})"
+        aria-label="port ${r}-${c}">${open ? "◉" : "○"}${isHint ? "<span class=\"pg-hint-dot\"></span>" : ""}</button>`;
     }
   }
   const total = size * size;
@@ -1246,17 +1248,31 @@ async function renderPorts() {
     <div class="pg-grid" style="grid-template-columns:repeat(${size},1fr)">${cells}</div>
     <div class="pg-progress"><div style="width:${((total - openCount) / total * 100).toFixed(0)}%"></div></div>
     <div class="small center dim">${total - openCount}/${total} ports shut</div>
-    <div class="flex mt center" style="justify-content:center">
+    <div class="flex mt center" style="justify-content:center;gap:8px">
+      <button class="btn small" onclick="pgHint()">💡 Hint</button>
       <button class="btn small danger" onclick="pgAbandon()">Abandon</button>
-    </div>`;
+    </div>
+    ${G._pgHint && G._pgHint.length ? `<div class="small center amber mt">💡 Follow the dotted cells — ${G._pgHint.length} click${G._pgHint.length === 1 ? "" : "s"} to solve.</div>` : ""}`;
+}
+
+async function pgHint() {
+  try {
+    const r = await api("/api/portgrid/hint");
+    if (r.ok === false) { toast(r.error || "No hint available", true); return; }
+    G._pgHint = (r.clicks || []).map(([rr, cc]) => rr + "," + cc);
+    toast(`Hint: ${r.count} clicks solve this grid.`);
+    renderPorts();
+  } catch (e) { toast(e.message, true); }
 }
 
 async function pgStart(tier) {
+  G._pgHint = null;
   const r = await api("/api/portgrid/start", "POST", { tier });
   if (r.ok === false) { toast(r.error || "Cannot start", true); }
   await refreshState(); renderPorts();
 }
 async function pgClick(r, c) {
+  G._pgHint = null;  // grid changes -> old hint no longer valid
   const res = await api("/api/portgrid/click", "POST", { r, c });
   if (res.solved) {
     toast(`Firewall crashed! +${res.earned}₿ crypto (moves ${res.moves}/${res.par})`);
@@ -1265,6 +1281,7 @@ async function pgClick(r, c) {
   renderPorts();
 }
 async function pgAbandon() {
+  G._pgHint = null;
   await api("/api/portgrid/abandon", "POST");
   renderPorts();
 }

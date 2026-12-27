@@ -157,6 +157,28 @@ check("nemesis unlocked", engine.is_action_unlocked(s6, "crypto_exploit_nemesis"
 from app.game.content import SKILLS
 check("Overclock max_rank nerfed to 3", SKILLS["bh_ap"]["max_rank"] == 3)
 
+print("== solver / hint ==")
+# solver finds a valid solution for every tier, and hint returns it
+for tier_idx in range(len(pg.TIERS)):
+    tier = pg.TIERS[tier_idx]
+    s = st.default_state(); s["level"] = 99
+    pg.start_puzzle(s, tier_idx, random.Random(777 + tier_idx))
+    grid = [row[:] for row in s["pg_active"]["grid"]]
+    sol = pg.solve_grid(grid, tier["size"])
+    check(f"solver tier {tier_idx} finds solution", sol is not None)
+    if sol:
+        g = [row[:] for row in grid]
+        for (rr, cc) in sol:
+            pg._apply(g, tier["size"], rr, cc)
+        check(f"solver tier {tier_idx} solution actually solves", pg._is_solved(g))
+    h = pg.hint(s)
+    check(f"hint tier {tier_idx} ok", h.get("ok") is True and h.get("count", 0) > 0)
+
+# hint with no active grid
+s_empty = st.default_state()
+h = pg.hint(s_empty)
+check("hint without active grid fails", h.get("ok") is False)
+
 print()
 print("=" * 40)
 print(f"PASSED: {passed}  FAILED: {failed}")

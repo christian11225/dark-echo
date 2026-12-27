@@ -1081,6 +1081,14 @@ def api_pg_abandon(user: dict = Depends(full_user)):
     return with_state(user["id"], fn)
 
 
+@app.get("/api/portgrid/hint")
+def api_pg_hint(user: dict = Depends(full_user)):
+    """Return the recommended clicks to solve the active grid."""
+    state = db.load_game_state(user["id"]) or st.default_state()
+    state = st.migrate(state)
+    return pg_mod.hint(state)
+
+
 # --- admin API ---------------------------------------------------------------------
 
 @app.get("/api/admin/users")
