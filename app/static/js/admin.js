@@ -291,8 +291,67 @@ async function testSmtp() {
   }
 }
 
+// --- invites -------------------------------------------------------------------------
+
+async function generateInvite() {
+  const btn = $("gen-invite-btn");
+  btn.disabled = true;
+  try {
+    const data = await api("/api/admin/invites", "POST", { is_admin: $("invite-admin").checked });
+    const box = $("invite-result");
+    box.innerHTML = `
+      <div class="secret-key" style="text-align:left">
+        <div class="small dim mb">One-time link (valid ${data.expires_in_hours}h) — share this with the player:</div>
+        <div style="user-select:all;word-break:break-all;color:var(--green)">${esc(data.url)}</div>
+      </div>
+      <button class="btn small mt" onclick="copyInvite('${esc(data.url)}')">Copy link</button>`;
+    loadInvites();
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function copyInvite(url) {
+  navigator.clipboard.writeText(url).then(() => toast("Invite link copied."));
+}
+
+async function loadInvites() {
+  try {
+    const data = await api("/api/admin/invites");
+    const el = $("invites-list");
+    if (!data.invites.length) { el.innerHTML = '<p class="dim small">No invites yet.</p>'; return; }
+    el.innerHTML = `<div style="overflow-x:auto"><table class="admin">
+      <thead><tr><th>Link</th><th>Status</th><th>Admin</th><th>Used by</th><th></th></tr></thead>
+      <tbody>${data.invites.map(inv => {
+        const short = esc(inv.token.slice(0, 8)) + "…";
+        const status = inv.used ? '<span class="tag dim">used</span>'
+          : inv.expired ? '<span class="tag red">expired</span>'
+          : '<span class="tag green">active</span>';
+        return `<tr>
+          <td data-label="Link" class="small">${short}</td>
+          <td data-label="Status">${status}</td>
+          <td data-label="Admin">${inv.is_admin ? "yes" : "no"}</td>
+          <td data-label="Used by" class="small">${esc(inv.used_by_name || "—")}</td>
+          <td>${inv.active ? `<button class="btn small danger" onclick="revokeInvite('${esc(inv.token)}')">Revoke</button>` : ""}</td>
+        </tr>`;
+      }).join("")}</tbody></table></div>`;
+  } catch (e) { /* ignore */ }
+}
+
+async function revokeInvite(token) {
+  try {
+    await api(`/api/admin/invites/${encodeURIComponent(token)}/revoke`, "POST");
+    toast("Invite revoked.");
+    loadInvites();
+  } catch (e) { toast(e.message, true); }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   $("create-form").addEventListener("submit", createUser);
+  $("gen-invite-btn").addEventListener("click", generateInvite);
+  $("refresh-invites-btn").addEventListener("click", loadInvites);
   $("smtp-form").addEventListener("submit", saveSmtp);
   $("smtp-test-btn").addEventListener("click", testSmtp);
   $("logout-btn").addEventListener("click", async (e) => {
@@ -305,4 +364,5 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   loadAll().catch(e => { if (!["unauthorized", "forbidden", "setup"].includes(e.message)) toast(e.message, true); });
   loadSmtp();
+  loadInvites();
 });

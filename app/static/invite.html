@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Dark Echo — Create your account</title>
+<link rel="stylesheet" href="/static/css/style.css">
+<style>
+  .qr-box { text-align: center; margin: 14px 0; }
+  .qr-box img { width: 170px; height: 170px; background: #fff; padding: 10px; border-radius: 8px; }
+  .step-label { color: var(--blue); font-size: 0.75rem; letter-spacing: 1px; margin: 18px 0 6px; text-transform: uppercase; }
+</style>
+</head>
+<body>
+<div class="login-wrap">
+  <div class="login-box">
+    <h1>JOIN DARK ECHO</h1>
+    <div class="subtitle">// you've been invited, operator</div>
+
+    <div id="invite-loading" class="dim small center">Validating your invite…</div>
+    <div id="invite-invalid" class="hidden">
+      <p class="red small center" id="invite-invalid-msg">This invite link is invalid, used or expired.</p>
+      <p class="dim small center mt">Ask an operator for a new invite link.</p>
+      <p class="dim small center mt"><a href="/">← back to the game page</a></p>
+    </div>
+
+    <form id="invite-form" class="hidden">
+      <div class="step-label">1 · Pick your username</div>
+      <label for="username">Username</label>
+      <input type="text" id="username" autocomplete="username" required minlength="3"
+             placeholder="operator_handle" pattern="[A-Za-z0-9_.\-]+">
+
+      <div class="step-label">2 · Choose a password</div>
+      <label for="password">Password <span class="dim">(min 8 chars)</span></label>
+      <input type="password" id="password" autocomplete="new-password" required minlength="8" placeholder="••••••••">
+      <label for="password2">Repeat password</label>
+      <input type="password" id="password2" autocomplete="new-password" required minlength="8" placeholder="••••••••">
+
+      <div class="step-label">3 · Your email <span class="dim">(for password recovery)</span></div>
+      <label for="email">Email address</label>
+      <input type="email" id="email" autocomplete="email" required placeholder="operator@example.com">
+
+      <div class="step-label">4 · Two-factor authentication (optional)</div>
+      <label style="display:flex;align-items:center;gap:8px;text-transform:none;letter-spacing:0;font-size:0.85rem;color:var(--text)">
+        <input type="checkbox" id="enable-totp" style="width:auto;min-height:auto">
+        Enable 2FA with an authenticator app (recommended)
+      </label>
+      <div id="totp-setup" class="hidden">
+        <p class="dim small mt">Scan this QR with your authenticator app (Aegis, Google Authenticator, 1Password…), then enter the 6-digit code.</p>
+        <div class="qr-box">
+          <img id="qr-img" alt="TOTP QR code">
+          <div class="secret-key" id="secret-key"></div>
+        </div>
+        <label for="totp-code">6-digit code</label>
+        <input type="text" id="totp-code" inputmode="numeric" autocomplete="one-time-code" placeholder="000000" maxlength="6">
+      </div>
+
+      <div class="form-error" id="invite-error"></div>
+      <button type="submit" class="btn primary block mt" id="invite-btn">&gt; Create account</button>
+    </form>
+
+    <p class="dim small center mt"><a href="/">← back to the game page</a></p>
+  </div>
+</div>
+
+<script>
+const token = new URLSearchParams(window.location.search).get('token') || '';
+let totpSecret = '';
+
+async function loadInvite() {
+  if (!token) { showInvalid('Missing invite token.'); return; }
+  try {
+    const resp = await fetch('/api/invite/info?token=' + encodeURIComponent(token));
+    const data = await resp.json();
+    if (!resp.ok) { showInvalid(data.detail || 'Invalid invite.'); return; }
+    totpSecret = data.totp_secret || '';
+    document.getElementById('qr-img').src = data.qr_data_uri || '';
+    document.getElementById('secret-key').textContent = totpSecret;
+    document.getElementById('invite-loading').classList.add('hidden');
+    document.getElementById('invite-form').classList.remove('hidden');
+  } catch (e) {
+    showInvalid('Could not validate the invite. Check your connection.');
+  }
+}
+function showInvalid(msg) {
+  document.getElementById('invite-loading').classList.add('hidden');
+  document.getElementById('invite-invalid').classList.remove('hidden');
+  document.getElementById('invite-invalid-msg').textContent = msg;
+}
+
+document.getElementById('enable-totp').addEventListener('change', (e) => {
+  document.getElementById('totp-setup').classList.toggle('hidden', !e.target.checked);
+  document.getElementById('totp-code').required = e.target.checked;
+});
+
+document.getElementById('invite-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const err = document.getElementById('invite-error');
+  const btn = document.getElementById('invite-btn');
+  err.textContent = '';
+  const pw1 = document.getElementById('password').value;
+  const pw2 = document.getElementById('password2').value;
+  if (pw1 !== pw2) { err.textContent = 'Passwords do not match.'; return; }
+
+  btn.disabled = true;
+  btn.textContent = '> Creating…';
+  const enableTotp = document.getElementById('enable-totp').checked;
+  try {
+    const resp = await fetch('/api/invite/accept', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        token,
+        username: document.getElementById('username').value,
+        password: pw1,
+        email: document.getElementById('email').value,
+        enable_totp: enableTotp,
+        totp_secret: enableTotp ? totpSecret : '',
+        totp_code: enableTotp ? document.getElementById('totp-code').value : '',
+      }),
+    });
+    const data = await resp.json();
+    if (resp.ok && data.ok) {
+      window.location.href = '/game';
+      return;
+    }
+    err.textContent = data.detail || 'Registration failed.';
+  } catch (ex) {
+    err.textContent = 'Network error.';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '> Create account';
+  }
+});
+
+loadInvite();
+</script>
+</body>
+</html>

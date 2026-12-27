@@ -355,20 +355,6 @@ table.admin th { color: var(--text-dim); text-transform: uppercase; font-size: 0
   background: var(--bg-panel2); border: 1px solid var(--border); border-radius: 6px; padding: 8px; margin-top: 8px; }
 .tag.dim { color: var(--text-dim); border-color: var(--border); }
 
-/* ---------- port override grid ---------- */
-.pg-grid { display: grid; gap: 8px; max-width: 360px; margin: 12px auto; }
-.pg-cell {
-  aspect-ratio: 1; font-size: 1.6rem; border-radius: 8px; cursor: pointer;
-  border: 1px solid var(--border); background: var(--bg-panel2); color: var(--text-dim);
-  transition: all 0.12s; display: flex; align-items: center; justify-content: center;
-  min-height: 52px;
-}
-.pg-cell.open { background: rgba(255,85,85,0.18); border-color: var(--red); color: var(--red);
-  box-shadow: 0 0 12px rgba(255,85,85,0.25); }
-.pg-cell.shut { background: rgba(51,255,102,0.08); border-color: var(--green-dim); color: var(--green-dim); }
-.pg-cell:hover { transform: scale(1.06); }
-.pg-cell:active { transform: scale(0.94); }
-
 /* ---------- crypto crate ---------- */
 @keyframes cratePop {
   0% { transform: scale(0.6); opacity: 0; }
@@ -392,20 +378,28 @@ table.admin th { color: var(--text-dim); text-transform: uppercase; font-size: 0
 }
 .pg-progress > div { height: 100%; background: var(--green-dim); transition: width 0.25s; }
 
-/* Grid: gebruik de volle breedte, groter op mobiel voor betere tap-targets */
+/* Grid: mobiel-eerst, grote tap-targets. Cellen vullen de breedte. */
 .pg-grid {
-  width: 100%; max-width: 460px; margin: 12px auto; gap: 10px;
+  display: grid; width: 100%; max-width: 520px; margin: 14px auto; gap: 10px;
 }
 .pg-cell {
-  min-height: 64px; font-size: 1.9rem; touch-action: manipulation;
+  aspect-ratio: 1; min-width: 0; min-height: 72px; font-size: 2rem; border-radius: 10px;
+  cursor: pointer; border: 1px solid var(--border); background: var(--bg-panel2);
+  color: var(--text-dim); transition: all 0.12s; touch-action: manipulation;
+  display: flex; align-items: center; justify-content: center; padding: 0;
 }
+.pg-cell.open { background: rgba(255,85,85,0.18); border-color: var(--red); color: var(--red);
+  box-shadow: 0 0 12px rgba(255,85,85,0.25); }
+.pg-cell.shut { background: rgba(51,255,102,0.08); border-color: var(--green-dim); color: var(--green-dim); }
+.pg-cell:hover { transform: scale(1.05); }
+.pg-cell:active { transform: scale(0.93); }
+/* Kleine schermen: cellen blijven groot genoeg om betrouwbaar te tikken */
 @media (max-width: 480px) {
-  .pg-grid { max-width: 100%; gap: 8px; }
-  .pg-cell { min-height: 58px; font-size: 1.7rem; }
+  .pg-grid { gap: 8px; max-width: 100%; }
+  .pg-cell { min-height: 64px; font-size: 1.8rem; }
 }
-/* op heel kleine schermen toch groot genoeg houden */
 @media (max-width: 360px) {
-  .pg-cell { min-height: 52px; font-size: 1.5rem; }
+  .pg-cell { min-height: 56px; font-size: 1.6rem; border-radius: 8px; }
 }
 
 /* ---------- help page ---------- */
@@ -421,3 +415,7 @@ table.admin th { color: var(--text-dim); text-transform: uppercase; font-size: 0
 }
 .help-term-name { color: var(--amber); font-size: 0.82rem; font-weight: bold; margin-bottom: 3px; }
 .help-term-def { color: var(--text-dim); font-size: 0.78rem; line-height: 1.55; }
+
+/* help: per-screen sections */
+.help-screen { border-left: 3px solid var(--green-dim); padding-left: 12px; }
+.help-screen h3 { color: var(--blue); }

@@ -75,6 +75,15 @@ def init_db():
             expires_at INTEGER NOT NULL,
             used INTEGER NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS invites (
+            token TEXT PRIMARY KEY,
+            created_at INTEGER NOT NULL,
+            expires_at INTEGER NOT NULL,
+            used INTEGER NOT NULL DEFAULT 0,
+            used_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+            is_admin INTEGER NOT NULL DEFAULT 0,
+            created_by INTEGER REFERENCES users(id) ON DELETE SET NULL
+        );
     """)
     # --- migrations: add new columns to existing users table ---
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
@@ -273,6 +282,54 @@ def get_reset_token(token: str) -> dict | None:
 def use_reset_token(token: str):
     conn = _connect()
     conn.execute("UPDATE password_resets SET used = 1 WHERE token = ?", (token,))
+    conn.commit()
+
+
+# --- invites (one-time registration links) ----------------------------------------
+
+INVITE_TTL_SECONDS = 60 * 60 * 48  # 48 hours
+
+
+def create_invite(created_by: int, is_admin: bool = False) -> str:
+    token = secrets.token_urlsafe(24)
+    now = int(time.time())
+    conn = _connect()
+    conn.execute(
+        "INSERT INTO invites (token, created_at, expires_at, is_admin, created_by) VALUES (?,?,?,?,?)",
+        (token, now, now + INVITE_TTL_SECONDS, int(is_admin), created_by))
+    conn.commit()
+    return token
+
+
+def get_invite(token: str) -> dict | None:
+    """Return a valid (unused, unexpired) invite, or None."""
+    row = _connect().execute(
+        "SELECT * FROM invites WHERE token = ? AND used = 0 AND expires_at > ?",
+        (token, int(time.time()))).fetchone()
+    return dict(row) if row else None
+
+
+def list_invites() -> list[dict]:
+    rows = _connect().execute(
+        "SELECT i.*, u.username AS used_by_name, c.username AS created_by_name "
+        "FROM invites i LEFT JOIN users u ON u.id = i.used_by "
+        "LEFT JOIN users c ON c.id = i.created_by ORDER BY i.created_at DESC LIMIT 50").fetchall()
+    return [dict(r) for r in rows]
+
+
+def use_invite(token: str, user_id: int) -> bool:
+    """Mark an invite as used. Returns False if it was already used/invalid."""
+    conn = _connect()
+    cur = conn.execute(
+        "UPDATE invites SET used = 1, used_by = ? WHERE token = ? AND used = 0 AND expires_at > ?",
+        (user_id, token, int(time.time())))
+    conn.commit()
+    return cur.rowcount > 0
+
+
+def revoke_invite(token: str):
+    conn = _connect()
+    conn.execute("UPDATE invites SET used = 1 WHERE token = ?", (token,))
     conn.commit()
 
 

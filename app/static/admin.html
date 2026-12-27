@@ -46,6 +46,20 @@
     </form>
   </div>
 
+  <div class="panel" style="border-color:var(--green-dim)">
+    <h2>// INVITE LINKS <span class="dim">— let players register themselves</span></h2>
+    <p class="dim small mb">Generate a one-time invite link. The player picks their own username, password and email (and optionally 2FA) — you don't have to invent usernames or passwords.</p>
+    <div class="flex mb" style="gap:8px;flex-wrap:wrap">
+      <button class="btn primary" id="gen-invite-btn">+ Generate invite link</button>
+      <label style="display:flex;align-items:center;gap:6px;text-transform:none;letter-spacing:0;font-size:0.8rem;color:var(--text)">
+        <input type="checkbox" id="invite-admin" style="width:auto;min-height:auto"> grant admin
+      </label>
+      <button class="btn small" id="refresh-invites-btn">↻ Refresh list</button>
+    </div>
+    <div id="invite-result" class="mb"></div>
+    <div id="invites-list"></div>
+  </div>
+
   <div class="panel">
     <h2>// OPERATORS</h2>
     <div style="overflow-x:auto">

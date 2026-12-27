@@ -532,6 +532,94 @@ def api_reset(body: ResetBody):
     return {"ok": True}
 
 
+# --- invites: self-service registration via a one-time link ---------------------------
+
+@app.get("/invite")
+def invite_page(request: Request):
+    user = db.get_session_user(get_session_token(request))
+    if user:
+        return RedirectResponse("/game")
+    return FileResponse(os.path.join(STATIC_DIR, "invite.html"))
+
+
+@app.get("/api/invite/info")
+def api_invite_info(token: str = ""):
+    """Validate an invite token and provide a fresh TOTP secret/QR (used only if
+    the registrant opts into 2FA)."""
+    inv = db.get_invite(token)
+    if not inv:
+        raise HTTPException(status_code=400, detail="This invite link is invalid, used or expired.")
+    secret = totp_mod.generate_secret()
+    return {
+        "valid": True,
+        "is_admin": bool(inv.get("is_admin")),
+        "expires_at": inv["expires_at"],
+        "totp_secret": secret,
+        "qr_data_uri": totp_mod.qr_code_data_uri("new-operator", secret),
+    }
+
+
+class InviteAcceptBody(BaseModel):
+    token: str
+    username: str
+    password: str
+    email: str
+    enable_totp: bool = False
+    totp_secret: str = ""
+    totp_code: str = ""
+
+
+@app.post("/api/invite/accept")
+def api_invite_accept(body: InviteAcceptBody, request: Request, response: Response):
+    client_ip = get_client_ip(request)
+    _check_login_rate_limit(client_ip)
+    inv = db.get_invite(body.token)
+    if not inv:
+        raise HTTPException(status_code=400, detail="This invite link is invalid, used or expired.")
+
+    username = body.username.strip()
+    email = body.email.strip()
+    if len(username) < 3:
+        raise HTTPException(status_code=400, detail="Username must be at least 3 characters.")
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", username):
+        raise HTTPException(status_code=400, detail="Username may only contain letters, numbers, dots, dashes and underscores.")
+    if len(body.password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters.")
+    if not email or "@" not in email or "." not in email.split("@")[-1]:
+        raise HTTPException(status_code=400, detail="A valid email address is required.")
+    if db.get_user_by_username(username):
+        raise HTTPException(status_code=409, detail="Username already taken.")
+    if db.get_user_by_email(email):
+        raise HTTPException(status_code=409, detail="That email is already registered.")
+
+    # Optional 2FA: only verified + enabled if the registrant opted in.
+    totp_secret = ""
+    totp_enabled = False
+    if body.enable_totp:
+        if not body.totp_secret or not totp_mod.verify_fresh_secret(body.totp_secret, body.totp_code):
+            raise HTTPException(status_code=400, detail="Invalid authenticator code. Scan the QR and enter the 6-digit code, or leave 2FA off.")
+        totp_secret = body.totp_secret
+        totp_enabled = True
+
+    # Create the account. Invite registrations choose their own password/email,
+    # so no forced setup afterwards.
+    new_user = db.create_user(username, body.password, is_admin=bool(inv.get("is_admin")),
+                              email=email, must_change_password=False)
+    if totp_enabled:
+        db.set_totp_secret(new_user["id"], totp_secret, enabled=True)
+        db.update_totp_step(new_user["id"], -1)
+    # consume the invite (one-time use)
+    if not db.use_invite(body.token, new_user["id"]):
+        raise HTTPException(status_code=400, detail="This invite was already used.")
+
+    _clear_login_rate_limit(client_ip)
+    token = db.create_session(new_user["id"])
+    set_session_cookie(response, token)
+    log.info("New account '%s' registered via invite (admin=%s, 2fa=%s).",
+             username, bool(inv.get("is_admin")), totp_enabled)
+    return {"ok": True, "username": username, "is_admin": bool(inv.get("is_admin"))}
+
+
 @app.post("/api/logout")
 def api_logout(request: Request, response: Response):
     db.delete_session(get_session_token(request))
@@ -1068,6 +1156,47 @@ def api_admin_reset_totp(user_id: int, user: dict = Depends(admin_user)):
     db.set_must_setup_totp(user_id, True)
     log.info("Admin %s reset TOTP for user %s (id %d)",
              user["username"], target["username"], user_id)
+    return {"ok": True}
+
+
+# --- admin: invites (one-time registration links) -------------------------------------
+
+def _invite_url(request: Request, token: str) -> str:
+    if PUBLIC_URL:
+        base = PUBLIC_URL
+    else:
+        host = request.headers.get("host", "").strip()
+        scheme = "https" if request.headers.get("x-forwarded-proto", "https") == "https" else "http"
+        base = f"{scheme}://{host}"
+    return f"{base}/invite?token={token}"
+
+
+class InviteCreateBody(BaseModel):
+    is_admin: bool = False
+
+
+@app.post("/api/admin/invites")
+def api_admin_create_invite(body: InviteCreateBody, request: Request, user: dict = Depends(admin_user)):
+    token = db.create_invite(created_by=user["id"], is_admin=body.is_admin)
+    log.info("Admin %s created an invite (admin=%s).", user["username"], body.is_admin)
+    return {"ok": True, "token": token, "url": _invite_url(request, token),
+            "expires_in_hours": db.INVITE_TTL_SECONDS // 3600}
+
+
+@app.get("/api/admin/invites")
+def api_admin_list_invites(user: dict = Depends(admin_user)):
+    invites = db.list_invites()
+    now = int(time.time())
+    for inv in invites:
+        inv["active"] = (not inv["used"]) and inv["expires_at"] > now
+        inv["expired"] = inv["expires_at"] <= now
+    return {"invites": invites}
+
+
+@app.post("/api/admin/invites/{token}/revoke")
+def api_admin_revoke_invite(token: str, user: dict = Depends(admin_user)):
+    db.revoke_invite(token)
+    log.info("Admin %s revoked invite %s.", user["username"], token[:8])
     return {"ok": True}
 
 

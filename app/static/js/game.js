@@ -1153,12 +1153,28 @@ function renderHelp() {
       <h3>${esc(title)}</h3>
       ${html}
     </div>`).join("");
+  // All per-screen tutorial hints, permanently readable here (not just as popups).
+  const screenNames = {
+    targets: "🎯 Targets", hack: "⚔️ Hacking", scripts: "🤖 Scripts (idle income)",
+    skills: "📈 Skills & Research", loot: "💎 Loot & Rarity", store: "🏪 Store & Crates",
+    bank: "🏦 Bank Heist", ports: "🔌 Port Override", prestige: "🛡️ Identity, Heat & Defence",
+  };
+  const screensHtml = Object.entries(HINTS).map(([key, h]) => `
+    <div class="help-section help-screen">
+      <h3>${esc(screenNames[key] || key)}</h3>
+      ${h.html}
+    </div>`).join("");
   el.innerHTML = `
     ${sectionsHtml}
     <div class="help-section">
       <h3>📖 Glossary — what the terms mean</h3>
       <p class="dim small mb">New to this? These are the words the game uses, in plain language.</p>
       <div class="help-glossary">${glossaryHtml}</div>
+    </div>
+    <div class="help-section">
+      <h3>🗺️ Explanation per screen</h3>
+      <p class="dim small mb">The same tips that pop up the first time you visit a screen — all here to read anytime.</p>
+      ${screensHtml}
     </div>`;
 }
 
