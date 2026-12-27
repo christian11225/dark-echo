@@ -147,12 +147,13 @@ const HINTS = {
   },
   ports: {
     title: "// PORT OVERRIDE (FIREWALL GRID)",
-    html: `<p>A <span class="blue">Lights-Out</span> puzzle. Clicking a port toggles it
-           <b>and its direct neighbours</b>. Shut <b>every</b> port (all green ○) to crash the firewall.</p>
-           <p class="mt">Solve in fewer moves than <span class="amber">par</span> for bonus
-           <span class="amber">₿ crypto</span> — a premium currency for the Store's
-           <span class="blue">₿ Exchange</span> (permanent upgrades credits can't buy).
-           Limited to <span class="amber">5 grids per hour</span>.</p>`,
+    html: `<p><b>Doel:</b> maak <b>alle</b> poorten <span class="green">groen ○</span> (dicht).
+           <span class="red">◉ rood</span> = open, moet weg.</p>
+           <p class="mt">Klik een poort → <b>die poort én zijn buren</b> (boven/onder/links/rechts)
+           wisselt van kleur. Je moet dus vooruitdenken: elke klik zet ook buren om.</p>
+           <p class="mt"> Minder zetten dan <span class="amber">par</span> = meer
+           <span class="amber">₿ crypto</span> voor de 📦 Crates in de Store.
+           Max <span class="amber">5 grids per uur</span>.</p>`,
   },
 };
 
@@ -1078,6 +1079,16 @@ async function renderPorts() {
         ${esc(t.label)} · ${t.size}x${t.size} · ${t.crypto}₿ ${locked ? "🔒" : ""}</button>`;
     }).join(" ");
     el.innerHTML = `
+      <div class="pg-goal" style="text-align:left">
+        <b>Hoe werkt het?</b>
+        <ol style="margin:8px 0 0 18px;line-height:1.8">
+          <li>Je ziet een grid van poorten. <span class="red">◉ rood</span> = <b>OPEN</b>, <span class="green">○ groen</span> = <b>DICHT</b>.</li>
+          <li><b>Doel:</b> maak <b>alle</b> poorten groen ○ (dicht) om de firewall te crashen.</li>
+          <li>Klik op een poort → <b>die poort én zijn directe buren</b> (boven/onder/links/rechts) wisselt van kleur.</li>
+          <li>Hoe minder zetten dan <b>par</b>, hoe meer <span class="amber">₿ crypto</span> je verdient.</li>
+        </ol>
+      </div>
+      <div class="small dim mb">Kies een grid:</div>
       <div class="flex mt">${tiers}</div>
       ${data.attempts_remaining <= 0 ? '<p class="red small mt">No grids left this hour. Come back later.</p>' : ""}`;
     return;
@@ -1086,19 +1097,33 @@ async function renderPorts() {
   // active grid
   const size = act.size;
   let cells = "";
+  let openCount = 0;
   for (let r = 0; r < size; r++) {
     for (let c = 0; c < size; c++) {
       const open = act.grid[r][c] === 1;
+      if (open) openCount++;
       cells += `<button class="pg-cell ${open ? "open" : "shut"}" onclick="pgClick(${r},${c})"
         aria-label="port ${r}-${c}">${open ? "◉" : "○"}</button>`;
     }
   }
+  const total = size * size;
   el.innerHTML = `
-    <div class="small mb">${esc(act.tier_label)} · Moves: <b>${act.moves}</b> / par ${act.par} ·
-      potential: <span class="amber">${act.crypto_potential}₿</span></div>
+    <div class="pg-goal">
+      🎯 <b>DOEL:</b> maak <b>ALLE</b> poorten <span class="green">GROEN ○</span>.
+      Er staan nu nog <b class="${openCount ? "red" : "green"}">${openCount}</b> poorten <b>OPEN</b> (rood ◉) van de ${total}.
+    </div>
+    <div class="pg-legend small">
+      <span><span class="red">◉</span> = OPEN (moet weg)</span> ·
+      <span><span class="green">○</span> = DICHT (doel)</span> ·
+      <span>Klik een poort → die poort <b>én zijn buren</b> wisselt van kleur</span>
+    </div>
+    <div class="small center mb">${esc(act.tier_label)} · Zetten: <b>${act.moves}</b> / par ${act.par} ·
+      waard: <span class="amber">${act.crypto_potential}₿</span></div>
     <div class="pg-grid" style="grid-template-columns:repeat(${size},1fr)">${cells}</div>
-    <div class="flex mt">
-      <button class="btn small danger" onclick="pgAbandon()">Abandon</button>
+    <div class="pg-progress"><div style="width:${((total - openCount) / total * 100).toFixed(0)}%"></div></div>
+    <div class="small center dim">${total - openCount}/${total} poorten dicht</div>
+    <div class="flex mt center" style="justify-content:center">
+      <button class="btn small danger" onclick="pgAbandon()">Opgeven</button>
     </div>`;
 }
 

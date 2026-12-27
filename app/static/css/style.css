@@ -376,3 +376,34 @@ table.admin th { color: var(--text-dim); text-transform: uppercase; font-size: 0
   100% { transform: scale(1); opacity: 1; }
 }
 .crate-reveal { text-shadow: 0 0 16px currentColor; }
+
+/* ---------- port override: clarity + mobile sizing ---------- */
+.pg-goal {
+  background: var(--bg-panel2); border: 1px solid var(--green-dim); border-radius: 8px;
+  padding: 12px 14px; margin-bottom: 10px; font-size: 0.9rem; line-height: 1.6; text-align: center;
+}
+.pg-legend {
+  display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px;
+  color: var(--text-dim); text-align: center;
+}
+.pg-progress {
+  height: 10px; background: var(--bg-panel2); border: 1px solid var(--border);
+  border-radius: 6px; overflow: hidden; max-width: 460px; margin: 10px auto 4px;
+}
+.pg-progress > div { height: 100%; background: var(--green-dim); transition: width 0.25s; }
+
+/* Grid: gebruik de volle breedte, groter op mobiel voor betere tap-targets */
+.pg-grid {
+  width: 100%; max-width: 460px; margin: 12px auto; gap: 10px;
+}
+.pg-cell {
+  min-height: 64px; font-size: 1.9rem; touch-action: manipulation;
+}
+@media (max-width: 480px) {
+  .pg-grid { max-width: 100%; gap: 8px; }
+  .pg-cell { min-height: 58px; font-size: 1.7rem; }
+}
+/* op heel kleine schermen toch groot genoeg houden */
+@media (max-width: 360px) {
+  .pg-cell { min-height: 52px; font-size: 1.5rem; }
+}
