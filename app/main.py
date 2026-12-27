@@ -836,21 +836,17 @@ def api_cb_abandon(user: dict = Depends(full_user)):
 
 # --- crypto exchange API ---------------------------------------------------------------
 
-@app.get("/api/crypto/store")
-def api_crypto_store(user: dict = Depends(full_user)):
+@app.get("/api/crypto/crate")
+def api_crypto_crate(user: dict = Depends(full_user)):
     state = db.load_game_state(user["id"]) or st.default_state()
     state = st.migrate(state)
-    return store_mod.get_crypto_stock(state)
+    return store_mod.get_crate_view(state)
 
 
-class CryptoBuyBody(BaseModel):
-    item_id: str
-
-
-@app.post("/api/crypto/buy")
-def api_crypto_buy(body: CryptoBuyBody, user: dict = Depends(full_user)):
+@app.post("/api/crypto/open")
+def api_crypto_open(user: dict = Depends(full_user)):
     def fn(s):
-        result = store_mod.buy_crypto_item(s, body.item_id)
+        result = store_mod.open_crate(s, random)
         return result, {"state": public_state(s, user)}
     return with_state(user["id"], fn)
 

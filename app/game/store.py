@@ -78,8 +78,8 @@ SELL_PRICES = {  # fraction of value when selling duplicates
 CRYPTO_ITEMS = {
     "crypto_ap_core": {
         "name": "AP Core", "icon": "⚡", "price": 40,
-        "desc": "+1 permanent max AP in every hack. Stacks up to 3.",
-        "effect": {"ap_bonus": 1}, "max_owned": 3,
+        "desc": "+1 permanent max AP in every hack. Rare crate pull. Max 1.",
+        "effect": {"ap_bonus": 1}, "max_owned": 1,
     },
     "crypto_overclock": {
         "name": "Overclock Chip", "icon": "🧠", "price": 55,
@@ -129,45 +129,43 @@ def crypto_bonus(state: dict, effect_key: str) -> float:
     return total
 
 
-def get_crypto_stock(state: dict) -> dict:
-    """Crypto exchange view with owned counts and affordability."""
-    crypto = int(state.get("crypto", 0))
-    owned = state.get("crypto_upgrades", {})
-    items = []
-    for iid, it in CRYPTO_ITEMS.items():
-        count = owned.get(iid, 0)
-        maxed = count >= it.get("max_owned", 1)
-        items.append({
-            **it, "id": iid, "owned": count, "maxed": maxed,
-            "affordable": crypto >= it["price"] and not maxed,
-        })
-    return {"items": items, "crypto": crypto}
+# --- Crypto Crate: a lootbox. Strong permanent upgrades are NOT sold directly;
+# you gamble a crate and usually get credits/xp/data, sometimes an upgrade,
+# and rarely the big ones (AP Core, Nemesis). ---
+CRATE_PRICE = 30  # crypto per crate
+
+# Loot table: (weight, kind, payload). Kinds: credits/xp/data/upgrade/title/exploit.
+CRATE_TABLE = [
+    (40, "credits", None),
+    (20, "xp", None),
+    (15, "data", None),
+    (13, "upgrade", ["crypto_overclock", "crypto_ghost_key", "crypto_midas", "crypto_luck"]),
+    (6,  "title", "crypto_title_phantom"),
+    (4,  "upgrade", ["crypto_ap_core"]),          # rare: permanent +1 AP
+    (2,  "exploit", "crypto_exploit_nemesis"),    # very rare: ultimate exploit
+]
 
 
-def buy_crypto_item(state: dict, item_id: str) -> dict:
-    if item_id not in CRYPTO_ITEMS:
-        return {"ok": False, "error": "Unknown crypto item."}
+def _grant_crate_item(state: dict, item_id: str) -> str:
+    """Grant a crypto item as a crate reward. Returns a description.
+    Falls back to credits if the item is already maxed."""
     item = CRYPTO_ITEMS[item_id]
     owned = state.setdefault("crypto_upgrades", {})
     count = owned.get(item_id, 0)
     if count >= item.get("max_owned", 1):
-        return {"ok": False, "error": "Already at max stacks."}
-    price = item["price"]
-    if int(state.get("crypto", 0)) < price:
-        return {"ok": False, "error": f"Not enough crypto (need {price})."}
-
-    state["crypto"] = int(state.get("crypto", 0)) - price
+        # already maxed -> consolation credits instead
+        amount = 400 * max(1, state.get("level", 1))
+        state["credits"] += amount
+        state["total_earned"] = state.get("total_earned", 0.0) + amount
+        return f"{item['name']} (already maxed) → converted to {amount} credits"
     kind = "exploit" if "exploit" in item else ("title" if item.get("effect", {}).get("title") else "upgrade")
     if kind == "exploit":
-        # Nemesis is statically defined in content.py (store_only=True).
-        # Buying only records ownership; is_action_unlocked reads store_exploits.
         state.setdefault("store_exploits", [])
         if item_id not in state["store_exploits"]:
             state["store_exploits"].append(item_id)
         owned[item_id] = 1
     elif kind == "title":
         owned[item_id] = 1
-        # titles live in inventory so the existing title system can use them
         state.setdefault("inventory", []).append({
             "uid": random.randbytes(6).hex(), "id": item_id, "name": item["name"],
             "rarity": "legendary", "kind": "title", "icon": item["icon"],
@@ -175,8 +173,81 @@ def buy_crypto_item(state: dict, item_id: str) -> dict:
         })
     else:
         owned[item_id] = count + 1
-    st.add_log(state, f"Bought {item['name']} for {price} crypto.", "market")
-    return {"ok": True, "item": item["name"], "spent": price}
+    return f"{item['icon']} {item['name']}"
+
+
+def open_crate(state: dict, rng: random.Random | None = None) -> dict:
+    """Open a crypto crate: pay CRATE_PRICE crypto, get a random reward."""
+    rng = rng or random
+    if int(state.get("crypto", 0)) < CRATE_PRICE:
+        return {"ok": False, "error": f"Not enough crypto (need {CRATE_PRICE})."}
+    state["crypto"] = int(state.get("crypto", 0)) - CRATE_PRICE
+    state["crates_opened"] = int(state.get("crates_opened", 0)) + 1
+
+    # weighted pick
+    total = sum(w for w, _, _ in CRATE_TABLE)
+    roll = rng.uniform(0, total)
+    acc = 0
+    kind, payload = "credits", None
+    for w, k, p in CRATE_TABLE:
+        acc += w
+        if roll <= acc:
+            kind, payload = k, p
+            break
+
+    level = max(1, state.get("level", 1))
+    rarity = "common"
+    if kind == "credits":
+        amount = int(rng.uniform(300, 700) * level)
+        state["credits"] += amount
+        state["total_earned"] = state.get("total_earned", 0.0) + amount
+        reward = f"🪙 {amount} credits"
+    elif kind == "xp":
+        amount = int(rng.uniform(40, 90) * (1 + level * 0.15))
+        from . import state as _st
+        _st.grant_xp(state, amount)
+        reward = f"📈 {amount} XP"
+    elif kind == "data":
+        amount = int(rng.uniform(200, 500) * level)
+        state["data"] += amount
+        reward = f"💾 {amount} data"
+    elif kind == "upgrade":
+        item_id = rng.choice(payload)
+        reward = _grant_crate_item(state, item_id)
+        rarity = "epic" if item_id == "crypto_ap_core" else "rare"
+    elif kind == "title":
+        reward = _grant_crate_item(state, payload)
+        rarity = "epic"
+    elif kind == "exploit":
+        reward = _grant_crate_item(state, payload)
+        rarity = "legendary"
+    else:
+        reward = "?"
+
+    st.add_log(state, f"Opened a crypto crate: {reward}.", "market")
+    return {"ok": True, "reward": reward, "kind": kind, "rarity": rarity,
+            "crypto_left": int(state["crypto"])}
+
+
+def get_crate_view(state: dict) -> dict:
+    """Crypto crate view: price, balance, owned upgrades, and the loot odds."""
+    owned = state.get("crypto_upgrades", {})
+    upgrades = []
+    for iid, it in CRYPTO_ITEMS.items():
+        upgrades.append({
+            "id": iid, "name": it["name"], "icon": it["icon"], "desc": it["desc"],
+            "owned": owned.get(iid, 0), "max_owned": it.get("max_owned", 1),
+        })
+    total = sum(w for w, _, _ in CRATE_TABLE)
+    odds = [{"weight": w, "kind": k, "chance": round(w / total * 100, 1)} for w, k, _ in CRATE_TABLE]
+    return {
+        "crate_price": CRATE_PRICE,
+        "crypto": int(state.get("crypto", 0)),
+        "crates_opened": int(state.get("crates_opened", 0)),
+        "can_afford": int(state.get("crypto", 0)) >= CRATE_PRICE,
+        "upgrades": upgrades,
+        "odds": odds,
+    }
 
 
 def _window_seed(hours: int, salt: str = "") -> int:

@@ -1120,37 +1120,82 @@ async function pgAbandon() {
   renderPorts();
 }
 
-// ---------- crypto exchange -------------------------------------------------
+// ---------- crypto crate (lootbox) -------------------------------------------------
 
 async function renderCryptoExchange() {
   let data;
-  try { data = await api("/api/crypto/store"); } catch (e) { return; }
+  try { data = await api("/api/crypto/crate"); } catch (e) { return; }
   const bal = $("crypto-balance");
   if (bal) bal.textContent = fmt(data.crypto);
   const el = $("crypto-list");
   if (!el) return;
-  el.innerHTML = `<div class="inv-grid">${(data.items || []).map(i => `
-    <div class="card rarity-card" style="border-color:var(--blue)">
-      <div class="row">
-        <div class="title"><span class="icon">${i.icon}</span><span class="rname">${esc(i.name)}</span>
-          ${i.owned ? `<span class="tag blue">${i.owned}/${i.max_owned || 1}</span>` : ""}</div>
-      </div>
-      <div class="desc">${esc(i.desc)}</div>
-      <div class="row">
-        <span class="small ${data.crypto >= i.price && !i.maxed ? "amber" : "red"}">${i.price}₿</span>
-        <button class="btn small primary" onclick="buyCrypto('${i.id}')"
-          ${!i.affordable ? "disabled" : ""}>${i.maxed ? "Maxed" : "Buy"}</button>
-      </div>
-    </div>`).join("")}</div>`;
+
+  const oddsHtml = (data.odds || []).map(o => {
+    const label = { credits: "credits", xp: "XP", data: "data", upgrade: "upgrade",
+                    title: "title", exploit: "exploit" }[o.kind] || o.kind;
+    return `<span class="tag">${label} ${o.chance}%</span>`;
+  }).join(" ");
+
+  const upgradesHtml = (data.upgrades || []).map(u => `
+    <div class="small" style="display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px solid var(--border)">
+      <span>${u.icon} ${esc(u.name)}</span>
+      <span class="${u.owned >= u.max_owned ? "green" : "dim"}">${u.owned}/${u.max_owned}</span>
+    </div>`).join("");
+
+  el.innerHTML = `
+    <div class="center" style="padding:10px 0">
+      <div style="font-size:2.5rem">📦</div>
+      <p class="small dim" style="max-width:420px;margin:8px auto">
+        Gamble a crate. Usually credits / XP / data — sometimes a permanent upgrade,
+        and <span class="amber">rarely</span> the big ones (AP Core, Nemesis).
+      </p>
+      <button class="btn primary" onclick="openCrate()" ${!data.can_afford ? "disabled" : ""}
+        style="font-size:1.05rem;padding:14px 32px">
+        📦 Open crate — ${data.crate_price}₿
+      </button>
+      <div class="small dim mt">Opened: ${data.crates_opened} · Balance: <span class="amber">${fmt(data.crypto)}₿</span></div>
+      ${!data.can_afford ? '<p class="red small mt">Not enough crypto — earn more in 🔌 Ports.</p>' : ""}
+    </div>
+    <div id="crate-result" class="center"></div>
+    <div class="mt">
+      <div class="small dim mb">Odds:</div>
+      <div class="flex" style="gap:6px;flex-wrap:wrap">${oddsHtml}</div>
+    </div>
+    <div class="mt">
+      <div class="small dim mb">Your permanent upgrades:</div>
+      ${upgradesHtml}
+    </div>`;
 }
 
-async function buyCrypto(id) {
-  const r = await api("/api/crypto/buy", "POST", { item_id: id });
-  if (r.ok === false) { toast(r.error || "Purchase failed", true); }
-  else { toast(`Bought ${r.item} for ${r.spent}₿`); }
-  await refreshState();
-  renderCryptoExchange();
-  if (G.currentTab === "store") renderStore();
+async function openCrate() {
+  const btn = document.querySelector('#crypto-list .btn.primary');
+  if (btn) { btn.disabled = true; btn.textContent = "Opening…"; }
+  try {
+    const r = await api("/api/crypto/open", "POST");
+    if (r.ok === false) { toast(r.error || "Failed", true); }
+    else {
+      const res = $("crate-result");
+      if (res) {
+        const color = { legendary: "var(--amber)", epic: "var(--blue)", rare: "var(--green)" }[r.rarity] || "var(--text)";
+        res.innerHTML = `<div class="crate-reveal" style="color:${color};font-size:1.15rem;padding:14px;
+          border:1px solid ${color};border-radius:8px;margin:12px auto;max-width:420px;
+          animation:cratePop 0.4s ease-out">${esc(r.reward)}</div>`;
+      }
+      toast(r.reward);
+    }
+    await refreshState();
+    renderCryptoExchange();
+    // re-show the result after re-render
+    if (r.ok !== false && r.reward) {
+      const res = $("crate-result");
+      if (res) {
+        const color = { legendary: "var(--amber)", epic: "var(--blue)", rare: "var(--green)" }[r.rarity] || "var(--text)";
+        res.innerHTML = `<div class="crate-reveal" style="color:${color};font-size:1.15rem;padding:14px;
+          border:1px solid ${color};border-radius:8px;margin:12px auto;max-width:420px;
+          animation:cratePop 0.4s ease-out">${esc(r.reward)}</div>`;
+      }
+    }
+  } catch (e) { toast(e.message, true); }
 }
 
 async function renderBank() {

@@ -95,43 +95,67 @@ r = pg.start_puzzle(s2, 0, random.Random(999))
 check("blocks after max per hour", r.get("ok") is False)
 check("attempts_remaining is 0", pg.attempts_remaining(s2) == 0)
 
-print("== crypto exchange ==")
+print("== crypto crate (lootbox) ==")
 s3 = st.default_state(); s3["level"] = 50
 s3["crypto"] = 1000
-# buy AP core
-r = store.buy_crypto_item(s3, "crypto_ap_core")
-check("buy AP core ok", r.get("ok") is True)
-check("crypto deducted", s3["crypto"] == 1000 - 40)
-check("AP core recorded", s3["crypto_upgrades"].get("crypto_ap_core") == 1)
-check("crypto_bonus ap", store.crypto_bonus(s3, "ap_bonus") == 1)
-# AP core actually raises ap_max in a hack
-t = TARGETS[0] if isinstance(TARGETS, list) else list(TARGETS.values())[0]
-hack.start_hack(s3, t["id"])
-check("ap_max raised by AP core", s3["hack"]["ap_max"] == 4)  # base 3 + 1
 
-# buy Nemesis exploit
-r = store.buy_crypto_item(s3, "crypto_exploit_nemesis")
-check("buy Nemesis ok", r.get("ok") is True)
-check("nemesis in store_exploits", "crypto_exploit_nemesis" in s3.get("store_exploits", []))
-from app.game import engine
-check("nemesis unlocked", engine.is_action_unlocked(s3, "crypto_exploit_nemesis"))
-
-# max stacks enforced
-s3["crypto"] = 10000
-store.buy_crypto_item(s3, "crypto_ap_core")
-store.buy_crypto_item(s3, "crypto_ap_core")
-r = store.buy_crypto_item(s3, "crypto_ap_core")  # 4th, max is 3
-check("max stacks enforced", r.get("ok") is False)
+# crate view
+view = store.get_crate_view(s3)
+check("crate view has price", view["crate_price"] == store.CRATE_PRICE)
+check("crate view shows balance", view["crypto"] == 1000)
+check("crate view can_afford", view["can_afford"] is True)
+check("crate view has odds", len(view["odds"]) > 0)
+check("odds sum to ~100", abs(sum(o["chance"] for o in view["odds"]) - 100) < 1.0)
+check("crate view lists upgrades", len(view["upgrades"]) > 0)
 
 # not enough crypto
 s4 = st.default_state(); s4["crypto"] = 5
-r = store.buy_crypto_item(s4, "crypto_midas")  # costs 80
+r = store.open_crate(s4, random.Random(1))
 check("not enough crypto rejected", r.get("ok") is False)
+check("crypto not deducted on failure", s4["crypto"] == 5)
 
-# crypto stock view
-view = store.get_crypto_stock(s3)
-check("stock view has items", len(view["items"]) > 0)
-check("stock view shows crypto balance", view["crypto"] == s3["crypto"])
+# opening a crate deducts crypto and gives a reward
+r = store.open_crate(s3, random.Random(42))
+check("open crate ok", r.get("ok") is True)
+check("crypto deducted by crate price", s3["crypto"] == 1000 - store.CRATE_PRICE)
+check("reward present", bool(r.get("reward")))
+check("crates_opened incremented", s3.get("crates_opened") == 1)
+print(f"    sample reward: {r.get('reward')}")
+
+# over many crates we eventually see upgrades and the rare pulls appear sometimes
+s5 = st.default_state(); s5["level"] = 50; s5["crypto"] = 10**6
+kinds = {}
+for i in range(400):
+    rr = store.open_crate(s5, random.Random(i))
+    kinds[rr.get("kind")] = kinds.get(rr.get("kind"), 0) + 1
+check("crates give credits sometimes", kinds.get("credits", 0) > 0)
+check("crates give upgrades sometimes", kinds.get("upgrade", 0) > 0)
+check("common rewards dominate", kinds.get("credits", 0) + kinds.get("xp", 0) + kinds.get("data", 0) > 200)
+print(f"    400 crates: {kinds}")
+
+# AP core granted via _grant_crate_item raises ap_max (and max 1 enforced)
+s6 = st.default_state(); s6["level"] = 50
+store._grant_crate_item(s6, "crypto_ap_core")
+check("AP core granted", s6["crypto_upgrades"].get("crypto_ap_core") == 1)
+check("crypto_bonus ap", store.crypto_bonus(s6, "ap_bonus") == 1)
+t = TARGETS[0] if isinstance(TARGETS, list) else list(TARGETS.values())[0]
+hack.start_hack(s6, t["id"])
+check("ap_max raised by AP core", s6["hack"]["ap_max"] == 4)  # base 3 + 1
+# second grant converts to credits (max 1 reached)
+credits_before = s6["credits"]
+msg = store._grant_crate_item(s6, "crypto_ap_core")
+check("maxed AP core converts to credits", s6["credits"] > credits_before)
+check("AP core still max 1", s6["crypto_upgrades"].get("crypto_ap_core") == 1)
+
+# Nemesis via crate grant unlocks the exploit
+store._grant_crate_item(s6, "crypto_exploit_nemesis")
+check("nemesis in store_exploits", "crypto_exploit_nemesis" in s6.get("store_exploits", []))
+from app.game import engine
+check("nemesis unlocked", engine.is_action_unlocked(s6, "crypto_exploit_nemesis"))
+
+# Overclock skill nerfed to max rank 3
+from app.game.content import SKILLS
+check("Overclock max_rank nerfed to 3", SKILLS["bh_ap"]["max_rank"] == 3)
 
 print()
 print("=" * 40)

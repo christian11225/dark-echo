@@ -222,7 +222,7 @@ SKILLS = {
         "unlock_level": 1,
     },
     "bh_ap": {
-        "name": "Overclock", "branch": "blackhat", "max_rank": 5,
+        "name": "Overclock", "branch": "blackhat", "max_rank": 3,
         "desc": "+1 max AP per rank during hacks.",
         "per_rank": 1, "effect": "ap_bonus",
         "unlock_level": 3,
