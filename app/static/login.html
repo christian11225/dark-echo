@@ -54,6 +54,7 @@
 
 <script>
 let turnstileWidgetId = null;
+let totpToken = '';
 
 async function initTurnstile() {
   try {
@@ -72,6 +73,9 @@ async function initTurnstile() {
   }
 }
 
+document.getElementById('username').addEventListener('input', () => { totpToken = ''; });
+document.getElementById('password').addEventListener('input', () => { totpToken = ''; });
+
 document.getElementById('login-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const btn = document.getElementById('login-btn');
@@ -84,25 +88,28 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
   const password = document.getElementById('password').value;
   const totp = document.getElementById('totp').value;
   let token = '';
-  if (window.turnstile && turnstileWidgetId !== null) {
+  if (!totpToken && window.turnstile && turnstileWidgetId !== null) {
     token = turnstile.getResponse(turnstileWidgetId) || '';
   }
 
   try {
+    const payload = totpToken
+      ? { totp_token: totpToken, totp_code: totp }
+      : { username, password, totp_code: totp, turnstile_token: token };
     const resp = await fetch('/api/login', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({username, password, totp_code: totp, turnstile_token: token}),
+      body: JSON.stringify(payload),
     });
     const data = await resp.json();
 
     if (resp.ok && data.totp_required) {
-      // Password OK — ask for the second factor.
+      // Password OK — ask for the second factor without a second Turnstile challenge.
+      totpToken = data.totp_token || '';
       document.getElementById('totp-group').classList.remove('hidden');
       document.getElementById('totp').focus();
       err.textContent = '';
       btn.textContent = '> Verify code';
-      if (window.turnstile && turnstileWidgetId !== null) turnstile.reset(turnstileWidgetId);
       return;
     }
     if (resp.ok && data.ok) {
@@ -110,18 +117,24 @@ document.getElementById('login-form').addEventListener('submit', async (e) => {
       return;
     }
     err.textContent = data.detail || 'Login failed.';
-    if (window.turnstile && turnstileWidgetId !== null) turnstile.reset(turnstileWidgetId);
+    if (resp.status === 401 && data.detail && data.detail.includes('expired')) {
+      totpToken = '';
+      document.getElementById('totp-group').classList.add('hidden');
+      document.getElementById('totp').value = '';
+    }
+    if (!totpToken && window.turnstile && turnstileWidgetId !== null) turnstile.reset(turnstileWidgetId);
   } catch (ex) {
     err.textContent = 'Network error. Is the server reachable?';
   } finally {
     btn.disabled = false;
-    if (btn.textContent !== '> Verify code') btn.textContent = '> Authenticate';
+    if (btn.textContent !== '> Verify code') btn.textContent = totpToken ? '> Verify code' : '> Authenticate';
   }
 });
 
-(function poll() {
+(function poll(tries = 0) {
   if (window.turnstile) { initTurnstile(); }
-  else { setTimeout(poll, 100); }
+  else if (tries < 30) { setTimeout(() => poll(tries + 1), 100); }
+  else { document.querySelector('.turnstile-wrap').style.display = 'none'; }
 })();
 </script>
 </body>

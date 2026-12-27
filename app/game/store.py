@@ -5,6 +5,7 @@ reason to log back in. Buy gear/scripts/rare exploits with credits, sell
 duplicate items, and browse a "black market" of ultra-rare goods.
 """
 
+import hashlib
 import random
 import time
 from . import state as st
@@ -251,7 +252,8 @@ def get_crate_view(state: dict) -> dict:
 
 
 def _window_seed(hours: int, salt: str = "") -> int:
-    return int(time.time() // (hours * 3600)) + hash(salt) % 100000
+    salt_int = int(hashlib.sha256(salt.encode()).hexdigest()[:8], 16)
+    return int(time.time() // (hours * 3600)) + (salt_int % 100000)
 
 
 def get_stock(state: dict) -> dict:
@@ -323,12 +325,14 @@ def buy_item(state: dict, item_id: str) -> dict:
         return {"ok": False, "error": "Item not in current stock."}
     view = views[item_id]
     item = table[item_id]
+    kind = item["kind"]
+    if kind == "exploit" and item_id in state.get("store_exploits", []):
+        return {"ok": False, "error": "You already own this exploit."}
     price = view["price"]
     if state["credits"] < price:
         return {"ok": False, "error": "Not enough credits."}
 
     state["credits"] -= price
-    kind = item["kind"]
     if kind == "gear":
         state.setdefault("inventory", []).append({
             "uid": random.randbytes(6).hex(), "id": item_id, "name": item["name"],

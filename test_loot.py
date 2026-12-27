@@ -59,15 +59,21 @@ r = L.equip_item(s2, "a1")
 check("unequip ok", r["ok"] and not r["equipped"])
 check("gear bonus gone", L.gear_bonus(s2, "loot_mult") == 0.0)
 
-print("== max equipped ==")
+print("== max equipped & unique gear ==")
 s3 = st.default_state()
 s3["inventory"] = [
-    {"uid": f"g{i}", "id": "lucky_socks", "name": f"G{i}", "rarity": "uncommon",
+    {"uid": f"g{i}", "id": f"gear_{i}", "name": f"G{i}", "rarity": "uncommon",
      "kind": "gear", "icon": "x", "desc": "", "effect": {}, "equipped": False}
     for i in range(5)
 ]
+s3["inventory"].append(
+    {"uid": "dup0", "id": "gear_0", "name": "G0", "rarity": "uncommon",
+     "kind": "gear", "icon": "x", "desc": "", "effect": {}, "equipped": False}
+)
 for i in range(3):
     L.equip_item(s3, f"g{i}")
+r_dup = L.equip_item(s3, "dup0")
+check("duplicate gear id blocked", not r_dup["ok"])
 r = L.equip_item(s3, "g3")
 check("4th equip blocked", not r["ok"])
 check("3 equipped", sum(1 for i in s3["inventory"] if i.get("equipped")) == 3)

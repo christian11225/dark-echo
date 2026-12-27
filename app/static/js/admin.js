@@ -248,6 +248,9 @@ async function loadSmtp() {
     $("smtp-port").value = data.smtp.port || 587;
     $("smtp-user").value = data.smtp.user || "";
     $("smtp-from").value = data.smtp.from || "";
+    if (data.smtp.has_password) {
+      $("smtp-pass").placeholder = "•••••••• (saved — leave blank to keep)";
+    }
   } catch (e) { /* ignore */ }
 }
 

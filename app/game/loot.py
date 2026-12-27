@@ -253,14 +253,18 @@ def apply_cache_item(state: dict, item: dict, target_loot: dict) -> dict:
 
 def gear_bonus(state: dict, effect_key: str) -> float:
     """Sum an effect across all equipped gear, scaled by each item's level.
-    Higher-level gear gives proportionally stronger (or, for drawbacks,
-    larger) effects."""
+    Percentage-critical stats (crit_chance, trace_mult reduction) are softly
+    capped so very high item levels don't break combat balance."""
     total = 0.0
     for item in state.get("inventory", []):
         if item.get("kind") == "gear" and item.get("equipped"):
             base = item.get("effect", {}).get(effect_key, 0.0)
             if base:
                 total += base * item_level_factor(item.get("level", 1))
+    if effect_key == "crit_chance":
+        total = min(0.35, total)
+    elif effect_key == "trace_mult":
+        total = max(-0.40, total)
     return total
 
 
@@ -274,6 +278,8 @@ def equip_item(state: dict, uid: str) -> dict:
     if item.get("equipped"):
         item["equipped"] = False
         return {"ok": True, "equipped": False, "item": item["name"]}
+    if any(i.get("equipped") and i.get("id") == item.get("id") for i in inv):
+        return {"ok": False, "error": f"You already have {item['name']} equipped."}
     equipped_count = sum(1 for i in inv if i.get("kind") == "gear" and i.get("equipped"))
     if equipped_count >= MAX_EQUIPPED:
         return {"ok": False, "error": f"Max {MAX_EQUIPPED} gear items equipped. Unequip one first."}
@@ -287,5 +293,7 @@ def set_title(state: dict, title: str | None) -> dict:
 
 
 def owned_titles(state: dict) -> list[str]:
-    return [i["effect"]["title"] for i in state.get("inventory", [])
-            if i.get("kind") == "title" and "title" in i.get("effect", {})]
+    return list(dict.fromkeys(
+        i["effect"]["title"] for i in state.get("inventory", [])
+        if i.get("kind") == "title" and "title" in i.get("effect", {})
+    ))

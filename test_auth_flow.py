@@ -74,9 +74,19 @@ with TestClient(app) as c:
     r = c.post("/api/setup", json={"new_password": "newpass456", "email": "p1@example.com", "totp_code": code})
     check("setup completes", r.status_code == 200)
 
-    # now game API works
+    # now game API works, and /api/setup/info is locked out (cannot wipe active 2FA)
     r = c.get("/api/state")
     check("game API works after setup", r.status_code == 200)
+    r = c.get("/api/setup/info")
+    check("setup info blocked after setup", r.status_code == 403)
+    check("totp still enabled after setup/info attempt", db.get_user_by_username("player1")["totp_enabled"] == 1)
+    # forged inline enemy must be rejected
+    r = c.post("/api/hack/start", json={
+        "target_id": "forged_enemy",
+        "enemy": {"id": "forged_enemy", "name": "Cheat", "firewall": 1, "turn_limit": 99,
+                  "trace_rate": 0, "loot": {"credits": 999999999, "data": 0, "xp": 0, "rep": 0}},
+    })
+    check("forged client enemy rejected", r.json().get("ok") is False)
 
     # old password no longer works, new one does
     c.post("/api/logout")
@@ -138,6 +148,7 @@ with TestClient(app) as c:
     check("save smtp ok", r.status_code == 200)
     r = c.get("/api/admin/settings/smtp")
     check("get smtp returns saved host", r.json()["smtp"]["host"] == "smtp.test.local")
+    check("get smtp does not leak plaintext password", "pass" not in r.json()["smtp"] and r.json()["smtp"].get("has_password") is True)
 
     print("== forgot / reset flow ==")
     c.post("/api/logout")
@@ -160,12 +171,12 @@ with TestClient(app) as c:
     # token now used
     r = c.post("/api/reset", json={"token": token, "new_password": "anotherpass1"})
     check("token cannot be reused", r.status_code == 400)
-    # totp was cleared
+    # totp was cleared and must_setup_totp is enforced
     u1 = db.get_user_by_username("player1")
-    check("totp cleared after reset", u1["totp_enabled"] == 0)
-    # login with new password works (no totp now)
+    check("totp cleared after reset", u1["totp_enabled"] == 0 and u1["must_setup_totp"] == 1)
+    # login with new password works (redirects to setup for new 2FA)
     r = c.post("/api/login", json={"username": "player1", "password": "brandnewpass1"})
-    check("login with reset password ok", r.status_code == 200 and r.json().get("ok"))
+    check("login with reset password ok", r.status_code == 200 and r.json().get("ok") and r.json().get("setup_required") is True)
 
 print()
 print("=" * 40)

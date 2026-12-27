@@ -37,9 +37,9 @@ def _shuffled_weaknesses(h: dict, enemy: dict) -> dict:
         if not h.get("_shuffled"):
             h["_shuffled"] = True
             h["_orig_weaknesses"] = dict(enemy.get("weaknesses", {}))
-            # pick a new random weakness set
+            # pick a new random weakness set (standard exploits only)
             import random as _r
-            ids = [e for e in EXPLOITS]
+            ids = [e for e, a in EXPLOITS.items() if not a.get("store_only")]
             enemy["weaknesses"] = {eid: round(_r.uniform(1.6, 3.0), 1)
                                    for eid in _r.sample(ids, k=min(2, len(ids)))}
             h["weaknesses_revealed"] = False  # must re-scan!
@@ -62,7 +62,10 @@ def start_hack(state: dict, target_id: str, enemy: dict | None = None) -> dict:
     # Random board enemies are single-use: once cracked they're greyed out and
     # the player must refresh the board for fresh targets. (Story targets can
     # be re-hacked for practice.)
-    if target.get("is_random") and target.get("id") in state.get("cleared", []):
+    if target.get("is_random") and (
+        target.get("id") in state.get("board_cleared", [])
+        or target.get("id") in state.get("cleared", [])
+    ):
         return {"ok": False, "error": "Target already cracked — refresh the board for new enemies."}
     if state["level"] < target.get("req_level", 1):
         return {"ok": False, "error": f"Requires level {target.get('req_level', 1)}."}
@@ -301,7 +304,7 @@ def _do_exploit(state: dict, h: dict, target: dict, aid: str, a: dict):
 
 
 def _do_stealth(state: dict, h: dict, aid: str, a: dict):
-    h["last_action"] = None  # neutral action: pauses but doesn't break combo
+    # neutral action: pauses combo without clearing last_action
     stealth_mult = 1.0 + st.skill_bonus(state, "stealth_mult")
     reduce = a["trace_reduce"] * stealth_mult
     before = h["trace"]
@@ -311,7 +314,7 @@ def _do_stealth(state: dict, h: dict, aid: str, a: dict):
 
 
 def _do_utility(state: dict, h: dict, aid: str, a: dict):
-    h["last_action"] = None  # neutral action: pauses but doesn't break combo
+    # neutral action: pauses combo without clearing last_action
     effect = a.get("effect")
     if effect == "reveal_weaknesses":
         h["weaknesses_revealed"] = True
@@ -340,7 +343,8 @@ def end_turn(state: dict) -> dict:
 
     # target fights back: passive trace growth (honeypot doubles it)
     trace_mult = max(0.2, 1.0 - st.skill_bonus(state, "trace_mult")
-                     + loot_mod.gear_bonus(state, "trace_mult"))
+                     + loot_mod.gear_bonus(state, "trace_mult")
+                     + store_mod.crypto_bonus(state, "trace_mult"))
     if h.get("details_revealed"):
         trace_mult *= 0.85  # Deep Scan: -15% countermeasure trace
     if "trace_mult" in mod:
@@ -438,7 +442,10 @@ def _resolve(state: dict, h: dict, target: dict):
         state["total_earned"] = state.get("total_earned", 0.0) + credits
         state["rep"] += rep
         state["hacks_won"] = state.get("hacks_won", 0) + 1
-        if target.get("id") not in state.setdefault("cleared", []):
+        if target.get("is_random"):
+            if target.get("id") not in state.setdefault("board_cleared", []):
+                state["board_cleared"].append(target.get("id"))
+        elif target.get("id") not in state.setdefault("cleared", []):
             state["cleared"].append(target.get("id"))
         levels = st.grant_xp(state, xp)
         engine.add_heat(state, 4 + target.get("tier", 0) * 3)

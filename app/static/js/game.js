@@ -346,6 +346,7 @@ async function renderTargets() {
   const storyData = await api("/api/targets");
   const story = storyData.targets || [];
   const cleared = new Set(s.cleared || []);
+  const boardCleared = new Set([...(s.board_cleared || []), ...(s.cleared || [])]);
   const hackActive = s.hack && s.hack.status === "active";
 
   // cooldown info
@@ -359,7 +360,7 @@ async function renderTargets() {
   const enemyCard = (e) => {
     const mod = e.modifier && e.modifier !== "none";
     const tierColor = TIER_COLORS[e.tier_label] || "#6a8a6a";
-    const isCleared = cleared.has(e.id);
+    const isCleared = boardCleared.has(e.id);
     return `
       <div class="card ${isCleared ? "cleared" : ""}" ${isCleared ? 'style="opacity:0.45"' : ""}>
         <div class="row">
@@ -380,7 +381,7 @@ async function renderTargets() {
           </div>
           ${isCleared
             ? `<button class="btn small" disabled>Cleared</button>`
-            : `<button class="btn small primary" onclick='startRandomHack(${JSON.stringify(e).replace(/'/g, "\\'")})'
+            : `<button class="btn small primary" onclick="startHack('${esc(e.id)}')"
                 ${hackActive ? "disabled" : ""}>Hack</button>`}
         </div>
       </div>`;
@@ -479,12 +480,13 @@ function renderHack() {
     weaknessHtml = `<div class="weakness-list">${names}</div>`;
   }
 
-  const lootHtml = h.loot ? `
+  const lootHtml = t.loot ? `
     <div class="small dim center mb">
-      Loot: <span class="green">${fmt(h.loot.credits)} cr</span> ·
-      <span class="blue">${fmt(h.loot.data)} data</span> ·
-      ${fmt(h.loot.xp)} xp · <span class="amber">${fmt(h.loot.rep)} rep</span>
-      · trace rate +${t.trace_rate}/turn
+      Telemetry: <span class="green">${fmt(t.loot.credits)} cr</span> ·
+      <span class="blue">${fmt(t.loot.data)} data</span> ·
+      ${fmt(t.loot.xp)} xp · <span class="amber">${fmt(t.loot.rep)} rep</span>
+      · trace +${t.trace_rate}/turn
+      <span class="tag green">Deep Scan: +15% crit, -15% trace</span>
     </div>` : "";
 
   const apDots = Array.from({ length: h.ap_max }, (_, i) =>
@@ -1186,15 +1188,15 @@ async function renderPorts() {
     }).join(" ");
     el.innerHTML = `
       <div class="pg-goal" style="text-align:left">
-        <b>Hoe werkt het?</b>
+        <b>How does it work?</b>
         <ol style="margin:8px 0 0 18px;line-height:1.8">
-          <li>Je ziet een grid van poorten. <span class="red">◉ rood</span> = <b>OPEN</b>, <span class="green">○ groen</span> = <b>DICHT</b>.</li>
-          <li><b>Doel:</b> maak <b>alle</b> poorten groen ○ (dicht) om de firewall te crashen.</li>
-          <li>Klik op een poort → <b>die poort én zijn directe buren</b> (boven/onder/links/rechts) wisselt van kleur.</li>
-          <li>Hoe minder zetten dan <b>par</b>, hoe meer <span class="amber">₿ crypto</span> je verdient.</li>
+          <li>You see a grid of network ports. <span class="red">◉ red</span> = <b>OPEN</b>, <span class="green">○ green</span> = <b>SHUT</b>.</li>
+          <li><b>Goal:</b> turn <b>all</b> ports green ○ (shut) to crash the firewall.</li>
+          <li>Clicking a port flips <b>that port AND its direct neighbours</b> (up/down/left/right).</li>
+          <li>Fewer moves than <b>par</b> earns more <span class="amber">₿ crypto</span>.</li>
         </ol>
       </div>
-      <div class="small dim mb">Kies een grid:</div>
+      <div class="small dim mb">Choose a grid:</div>
       <div class="flex mt">${tiers}</div>
       ${data.attempts_remaining <= 0 ? '<p class="red small mt">No grids left this hour. Come back later.</p>' : ""}`;
     return;
@@ -1215,21 +1217,21 @@ async function renderPorts() {
   const total = size * size;
   el.innerHTML = `
     <div class="pg-goal">
-      🎯 <b>DOEL:</b> maak <b>ALLE</b> poorten <span class="green">GROEN ○</span>.
-      Er staan nu nog <b class="${openCount ? "red" : "green"}">${openCount}</b> poorten <b>OPEN</b> (rood ◉) van de ${total}.
+      🎯 <b>GOAL:</b> turn <b>ALL</b> ports <span class="green">GREEN ○</span>.
+      <b class="${openCount ? "red" : "green"}">${openCount}</b> of ${total} ports still <b>OPEN</b> (red ◉).
     </div>
     <div class="pg-legend small">
-      <span><span class="red">◉</span> = OPEN (moet weg)</span> ·
-      <span><span class="green">○</span> = DICHT (doel)</span> ·
-      <span>Klik een poort → die poort <b>én zijn buren</b> wisselt van kleur</span>
+      <span><span class="red">◉</span> = OPEN (shut it)</span> ·
+      <span><span class="green">○</span> = SHUT (goal)</span> ·
+      <span>Click a port → flips it <b>and its neighbours</b></span>
     </div>
-    <div class="small center mb">${esc(act.tier_label)} · Zetten: <b>${act.moves}</b> / par ${act.par} ·
-      waard: <span class="amber">${act.crypto_potential}₿</span></div>
+    <div class="small center mb">${esc(act.tier_label)} · Moves: <b>${act.moves}</b> / par ${act.par} ·
+      reward: <span class="amber">${act.crypto_potential}₿</span></div>
     <div class="pg-grid" style="grid-template-columns:repeat(${size},1fr)">${cells}</div>
     <div class="pg-progress"><div style="width:${((total - openCount) / total * 100).toFixed(0)}%"></div></div>
-    <div class="small center dim">${total - openCount}/${total} poorten dicht</div>
+    <div class="small center dim">${total - openCount}/${total} ports shut</div>
     <div class="flex mt center" style="justify-content:center">
-      <button class="btn small danger" onclick="pgAbandon()">Opgeven</button>
+      <button class="btn small danger" onclick="pgAbandon()">Abandon</button>
     </div>`;
 }
 
@@ -1315,7 +1317,7 @@ async function openCrate() {
       toast(r.reward);
     }
     await refreshState();
-    renderCryptoExchange();
+    await renderCryptoExchange();
     // re-show the result after re-render
     if (r.ok !== false && r.reward) {
       const res = $("crate-result");

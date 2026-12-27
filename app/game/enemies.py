@@ -53,7 +53,7 @@ MODIFIERS = {
     },
     "mirror": {
         "name": "Mirror", "icon": "🪞", "color": "#55aaff",
-        "desc": "Reflects 30% of exploit damage back as trace.",
+        "desc": "Reflects 30% of exploit trace back as extra trace.",
         "reflect": 0.30,
     },
 }
@@ -87,16 +87,17 @@ def player_dps(state: dict) -> float:
     available exploit. Used to scale enemies so fights last a few turns
     regardless of level — instead of a fixed curve that becomes trivial or
     impossible."""
-    level = state["level"]
-    researched = state.get("researched", [])
-    dmg_mult = (1 + st.skill_bonus(state, "damage_mult")
-                + loot_mod.gear_bonus(state, "damage_mult")) * state.get("prestige_mult", 1.0)
-    ap_max = 3 + int(st.skill_bonus(state, "ap_bonus"))
+    from . import engine as _engine
+    from . import store as _store
+    dmg_mult = ((1 + st.skill_bonus(state, "damage_mult")
+                 + loot_mod.gear_bonus(state, "damage_mult")
+                 + _store.crypto_bonus(state, "damage_mult"))
+                * state.get("prestige_mult", 1.0))
+    ap_max = (3 + int(st.skill_bonus(state, "ap_bonus"))
+              + int(_store.crypto_bonus(state, "ap_bonus")))
     best = 0.0
     for eid, a in EXPLOITS.items():
-        if a["unlock_level"] > level:
-            continue
-        if a["research_cost"] > 0 and eid not in researched:
+        if not _engine.is_action_unlocked(state, eid):
             continue
         eff = a["damage"] * 1.6 * dmg_mult          # conservative avg weakness
         per_turn = eff * (ap_max / max(1, a["ap"]))
@@ -156,8 +157,8 @@ def generate_enemy(player_level: int, rng: random.Random, force_index: int = 0,
     trace_rate = int(min(12, max(5, 5 + lvl * 0.12 + rng.uniform(-1, 2))))
     turn_limit = int(rng.uniform(11, 15))
 
-    # weaknesses: 1-2 random exploits get a multiplier
-    exploit_ids = [e for e in EXPLOITS]
+    # weaknesses: 1-2 random standard exploits get a multiplier
+    exploit_ids = [e for e, a in EXPLOITS.items() if not a.get("store_only")]
     weaknesses = {}
     for eid in rng.sample(exploit_ids, k=min(2, len(exploit_ids))):
         weaknesses[eid] = round(rng.uniform(1.6, 3.0), 1)

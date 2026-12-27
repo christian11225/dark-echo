@@ -8,6 +8,8 @@ additional accounts can only be created by an admin on the /admin page.
 """
 
 import os
+import re
+import secrets
 import time
 import logging
 import threading
@@ -42,6 +44,41 @@ COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "1") == "1"
 
 ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+PUBLIC_URL = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
+
+# Short-lived one-time tokens bridging step 1 (password + Turnstile) and step 2 (TOTP)
+TOTP_PENDING_TTL = 120
+_totp_pending_lock = threading.Lock()
+_totp_pending: dict[str, tuple[int, float]] = {}
+
+
+def _create_totp_pending(user_id: int) -> str:
+    now = time.monotonic()
+    tok = secrets.token_urlsafe(24)
+    with _totp_pending_lock:
+        # prune expired
+        expired = [k for k, (_, exp) in _totp_pending.items() if exp <= now]
+        for k in expired:
+            del _totp_pending[k]
+        _totp_pending[tok] = (user_id, now + TOTP_PENDING_TTL)
+    return tok
+
+
+def _peek_totp_pending(tok: str) -> int | None:
+    if not tok:
+        return None
+    now = time.monotonic()
+    with _totp_pending_lock:
+        entry = _totp_pending.get(tok)
+        if not entry or entry[1] <= now:
+            _totp_pending.pop(tok, None)
+            return None
+        return entry[0]
+
+
+def _consume_totp_pending(tok: str):
+    with _totp_pending_lock:
+        _totp_pending.pop(tok, None)
 
 
 # --- bootstrap ------------------------------------------------------------------
@@ -196,6 +233,7 @@ def public_state(state: dict, user: dict) -> dict:
     out = engine.script_output(state)
     xp_need = xp_for_level(state["level"])
     return {
+        "created_at": state.get("created_at", 0),
         "user": {"username": user["username"], "is_admin": bool(user["is_admin"]),
                  "title": state.get("active_title")},
         "resources": {
@@ -213,6 +251,7 @@ def public_state(state: dict, user: dict) -> dict:
         "skills": state.get("skills", {}),
         "researched": state.get("researched", []),
         "cleared": state.get("cleared", []),
+        "board_cleared": state.get("board_cleared", []),
         "prestiges": state.get("prestiges", 0),
         "prestige_mult": state.get("prestige_mult", 1.0),
         "prestige_gain": engine.prestige_gain(state),
@@ -292,27 +331,42 @@ def api_config():
 
 
 class LoginBody(BaseModel):
-    username: str
-    password: str
+    username: str = ""
+    password: str = ""
     turnstile_token: str = ""
     totp_code: str = ""
+    totp_token: str = ""
 
 
 @app.post("/api/login")
 def api_login(body: LoginBody, request: Request, response: Response):
     client_ip = get_client_ip(request)
     _check_login_rate_limit(client_ip)
-    if not auth_mod.verify_turnstile(body.turnstile_token, client_ip):
-        raise HTTPException(status_code=400, detail="Turnstile verification failed.")
-    user = db.get_user_by_username(body.username.strip())
-    if not user or not db.verify_password(body.password, user["password_hash"]):
-        raise HTTPException(status_code=401, detail="Invalid username or password.")
-    # TOTP second factor
-    if user.get("totp_enabled"):
-        if not body.totp_code:
-            return {"ok": False, "totp_required": True}
+    # Step 2 of 2FA login: exchange short-lived pre-auth token + TOTP code (no second Turnstile)
+    if body.totp_token:
+        uid = _peek_totp_pending(body.totp_token)
+        if uid is None:
+            raise HTTPException(status_code=401, detail="Login session expired. Please sign in again.")
+        user = db.get_user_by_id(uid)
+        if not user or not user.get("totp_enabled"):
+            _consume_totp_pending(body.totp_token)
+            raise HTTPException(status_code=401, detail="Invalid login session.")
         if not totp_mod.verify_code(user, body.totp_code):
             raise HTTPException(status_code=401, detail="Invalid authenticator code.")
+        _consume_totp_pending(body.totp_token)
+    else:
+        if not auth_mod.verify_turnstile(body.turnstile_token, client_ip):
+            raise HTTPException(status_code=400, detail="Turnstile verification failed.")
+        user = db.get_user_by_username(body.username.strip())
+        if not user or not db.verify_password(body.password, user["password_hash"]):
+            raise HTTPException(status_code=401, detail="Invalid username or password.")
+        # TOTP second factor
+        if user.get("totp_enabled"):
+            if not body.totp_code:
+                return {"ok": False, "totp_required": True,
+                        "totp_token": _create_totp_pending(user["id"])}
+            if not totp_mod.verify_code(user, body.totp_code):
+                raise HTTPException(status_code=401, detail="Invalid authenticator code.")
     _clear_login_rate_limit(client_ip)
     token = db.create_session(user["id"])
     set_session_cookie(response, token)
@@ -323,29 +377,39 @@ def api_login(body: LoginBody, request: Request, response: Response):
 
 # --- first-login setup (change password + email + TOTP enrolment) -------------------
 
+def _needs_setup(user: dict) -> bool:
+    return bool(user.get("must_change_password") or user.get("must_setup_totp"))
+
+
 @app.get("/setup")
 def setup_page(request: Request):
     user = db.get_session_user(get_session_token(request))
     if not user:
         return RedirectResponse("/login")
+    if not _needs_setup(user):
+        return RedirectResponse("/game")
     return FileResponse(os.path.join(STATIC_DIR, "setup.html"))
 
 
 @app.get("/api/setup/info")
 def api_setup_info(user: dict = Depends(current_user)):
     """Provide a fresh TOTP secret + QR for enrolment during setup."""
+    if not _needs_setup(user):
+        raise HTTPException(status_code=403, detail="Account setup is already complete.")
+    totp_enabled = bool(user.get("totp_enabled"))
     secret = user.get("totp_secret", "")
-    if not secret or user.get("totp_enabled"):
+    # Never overwrite an already-enabled TOTP secret!
+    if not totp_enabled and not secret:
         secret = totp_mod.generate_secret()
         # store as pending (not yet enabled)
         db.set_totp_secret(user["id"], secret, enabled=False)
     return {
         "username": user["username"],
         "email": user.get("email", ""),
-        "totp_enabled": bool(user.get("totp_enabled")),
+        "totp_enabled": totp_enabled,
         "must_change_password": bool(user.get("must_change_password")),
-        "totp_secret": secret,
-        "qr_data_uri": totp_mod.qr_code_data_uri(user["username"], secret),
+        "totp_secret": "" if totp_enabled else secret,
+        "qr_data_uri": "" if totp_enabled else totp_mod.qr_code_data_uri(user["username"], secret),
         "smtp_configured": emailer.is_configured(),
     }
 
@@ -358,6 +422,8 @@ class SetupBody(BaseModel):
 
 @app.post("/api/setup")
 def api_setup(body: SetupBody, user: dict = Depends(current_user)):
+    if not _needs_setup(user):
+        raise HTTPException(status_code=403, detail="Account setup is already complete.")
     errors = []
     if user.get("must_change_password"):
         if len(body.new_password) < 8:
@@ -415,10 +481,16 @@ def api_forgot(body: ForgotBody, request: Request):
     user = db.get_user_by_email(email)
     if user:
         token = db.create_reset_token(user["id"])
-        # Build the reset link from the Host header (works on any domain/alias).
-        host = request.headers.get("host", "")
-        scheme = "https" if request.headers.get("x-forwarded-proto", "https") == "https" else "http"
-        link = f"{scheme}://{host}/reset?token={token}"
+        # Prefer explicit PUBLIC_URL env var to prevent Host header injection.
+        if PUBLIC_URL:
+            base_url = PUBLIC_URL
+        else:
+            host = request.headers.get("host", "").strip()
+            if not host or not re.fullmatch(r"[A-Za-z0-9.\-:]+", host):
+                raise HTTPException(status_code=400, detail="Invalid Host header.")
+            scheme = "https" if request.headers.get("x-forwarded-proto", "https") == "https" else "http"
+            base_url = f"{scheme}://{host}"
+        link = f"{base_url}/reset?token={token}"
         ok, msg = emailer.send_email(
             email,
             "Dark Echo — password reset",
@@ -449,6 +521,7 @@ def api_reset(body: ResetBody):
     db.update_password(row["user_id"], body.new_password, clear_must_change=True)
     if body.reset_totp:
         db.clear_totp(row["user_id"])
+        db.set_must_setup_totp(row["user_id"], True)
     db.use_reset_token(body.token)
     # kill existing sessions so the old password/sessions can't be reused
     conn = db._connect()
@@ -468,7 +541,7 @@ def api_logout(request: Request, response: Response):
 
 @app.get("/api/me")
 def api_me(user: dict = Depends(current_user)):
-    return {"username": user["username"], "is_admin": bool(user["is_admin"])}
+    return {"id": user["id"], "username": user["username"], "is_admin": bool(user["is_admin"])}
 
 
 # --- game API ------------------------------------------------------------------------
@@ -545,15 +618,21 @@ def api_laylow(user: dict = Depends(full_user)):
 
 @app.post("/api/prestige")
 def api_prestige(user: dict = Depends(full_user)):
-    # do_prestige replaces the whole state, so handle it outside with_state.
-    state = db.load_game_state(user["id"]) or st.default_state()
-    state = st.migrate(state)
-    engine.tick(state)
-    result = engine.do_prestige(state)
-    if not result.get("ok"):
-        return result
-    db.save_game_state(user["id"], result["state"])
-    return {"ok": True, "gain": result["gain"], "state": public_state(result["state"], user)}
+    # do_prestige replaces the whole state, so handle it under the user lock.
+    with db.get_user_lock(user["id"]):
+        state = db.load_game_state(user["id"]) or st.default_state()
+        state = st.migrate(state)
+        engine.tick(state)
+        result = engine.do_prestige(state)
+        if not result.get("ok"):
+            return result
+        new_state = result["state"]
+        new_achievements = ach_mod.check_achievements(new_state)
+        db.save_game_state(user["id"], new_state)
+    payload = {"ok": True, "gain": result["gain"], "state": public_state(new_state, user)}
+    if new_achievements:
+        payload["achievements_unlocked"] = new_achievements
+    return payload
 
 
 @app.get("/api/targets")
@@ -600,6 +679,7 @@ def api_board_refresh(user: dict = Depends(full_user)):
                 return {"ok": False, "error": f"Refresh costs {cost} credits during cooldown ({enemies_mod.REFRESH_COOLDOWN - elapsed}s left)."}
             s["credits"] -= cost
         s["target_board"] = enemies_mod.generate_board(s["level"], state=s)
+        s["board_cleared"] = []
         s["board_updated"] = now
         st.add_log(s, "Scanned for new targets.", "info")
         return {"ok": True, "board": s["target_board"]}
@@ -610,13 +690,19 @@ def api_board_refresh(user: dict = Depends(full_user)):
 
 class HackStartBody(BaseModel):
     target_id: str
-    enemy: dict | None = None   # random enemies are passed inline
+    enemy: dict | None = None   # ignored server-side; looked up from state["target_board"]
 
 
 @app.post("/api/hack/start")
 def api_hack_start(body: HackStartBody, user: dict = Depends(full_user)):
     def fn(s):
-        result = hack.start_hack(s, body.target_id, enemy=body.enemy)
+        # Security: never trust client-supplied enemy stats/loot; look up
+        # random enemies from the player's server-side target_board instead.
+        board_enemy = next(
+            (e for e in s.get("target_board", []) if e.get("id") == body.target_id),
+            None,
+        )
+        result = hack.start_hack(s, body.target_id, enemy=board_enemy)
         return result, {"state": public_state(s, user)}
     return with_state(user["id"], fn)
 
@@ -664,8 +750,13 @@ def api_inventory(user: dict = Depends(full_user)):
     state = st.migrate(state)
     inv = state.get("inventory", [])
     equipped = sum(1 for i in inv if i.get("kind") == "gear" and i.get("equipped"))
+    rarity_rank = {r: idx for idx, r in enumerate(loot_mod.RARITY_ORDER)}
     return {
-        "items": sorted(inv, key=lambda i: (i.get("equipped", False), i["rarity"]), reverse=True),
+        "items": sorted(
+            inv,
+            key=lambda i: (i.get("equipped", False), rarity_rank.get(i.get("rarity", "common"), 0)),
+            reverse=True,
+        ),
         "equipped_count": equipped,
         "max_equipped": loot_mod.MAX_EQUIPPED,
         "titles": loot_mod.owned_titles(state),
@@ -717,7 +808,7 @@ def api_leaderboard(user: dict = Depends(full_user)):
             "prestige_mult": gs.get("prestige_mult", 1.0),
             "rep": gs.get("rep", 0),
             "hacks_won": gs.get("hacks_won", 0),
-            "cleared": len(gs.get("cleared", [])),
+            "cleared": sum(1 for c in gs.get("cleared", []) if not str(c).startswith("rnd")),
             "is_me": u["id"] == user["id"],
         })
     rows.sort(key=lambda r: (r["prestiges"], r["level"], r["cleared"], r["rep"]), reverse=True)
@@ -990,7 +1081,7 @@ def api_admin_get_smtp(user: dict = Depends(admin_user)):
     cfg = emailer.smtp_config()
     return {"smtp": {
         "host": cfg["host"], "port": cfg["port"], "user": cfg["user"],
-        "pass": cfg["pass"], "from": cfg["from"],
+        "has_password": bool(cfg["pass"]), "from": cfg["from"],
     }}
 
 

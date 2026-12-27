@@ -267,7 +267,7 @@ SKILLS = {
     },
     "ar_offline": {
         "name": "Always On", "branch": "architect", "max_rank": 5,
-        "desc": "+2h offline earnings cap per rank (base 8h).",
+        "desc": "+2h offline earnings cap per rank (base 5h).",
         "per_rank": 2, "effect": "offline_hours",
         "unlock_level": 3,
     },
