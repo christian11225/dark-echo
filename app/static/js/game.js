@@ -1514,12 +1514,64 @@ async function doTraceback() {
 
 // ---------- tabs ---------------------------------------------------------------------------
 
+// ---------- mobile hamburger menu -------------------------------------------------
+
+function buildMobileMenu() {
+  const menu = document.getElementById("mobile-menu");
+  if (!menu) return;
+  // Build items from the existing desktop tabs so they never drift apart.
+  const tabs = document.querySelectorAll(".tabs button[data-tab]");
+  let html = '<div class="mm-header">Navigate</div>';
+  tabs.forEach(b => {
+    const key = b.dataset.tab;
+    // skip hidden tabs (e.g. the contextual Hack tab) unless relevant
+    if (b.classList.contains("hidden") && key === "hack") return;
+    const label = TAB_NAMES[key] || b.textContent.trim();
+    html += `<button data-tab="${key}" class="${G.currentTab === key ? "active" : ""}"
+      onclick="switchTab('${key}')">${esc(label)}</button>`;
+  });
+  menu.innerHTML = html;
+}
+
+function toggleMobileMenu() {
+  const menu = document.getElementById("mobile-menu");
+  const backdrop = document.getElementById("mobile-menu-backdrop");
+  const btn = document.getElementById("hamburger-btn");
+  if (!menu) return;
+  const willOpen = menu.classList.contains("hidden");
+  if (willOpen) buildMobileMenu();
+  menu.classList.toggle("hidden", !willOpen);
+  if (backdrop) backdrop.classList.toggle("hidden", !willOpen);
+  if (btn) btn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+}
+
+function closeMobileMenu() {
+  const menu = document.getElementById("mobile-menu");
+  const backdrop = document.getElementById("mobile-menu-backdrop");
+  const btn = document.getElementById("hamburger-btn");
+  if (menu) menu.classList.add("hidden");
+  if (backdrop) backdrop.classList.add("hidden");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+
+const TAB_NAMES = {
+  dashboard: "Dashboard", targets: "Targets", hack: "Hack", scripts: "Scripts",
+  skills: "Skills", loot: "Loot", store: "Store", bank: "🏦 Bank",
+  ports: "🔌 Ports", prestige: "Identity", ranks: "Ranks", help: "❓ Help",
+};
+
 function switchTab(name) {
   G.currentTab = name;
   document.querySelectorAll(".tabs button").forEach(b =>
     b.classList.toggle("active", b.dataset.tab === name));
   document.querySelectorAll(".tab-page").forEach(p =>
     p.classList.toggle("hidden", p.id !== "tab-" + name));
+  // mobile: update current-page label + active item, close the drawer
+  const cur = document.getElementById("mobile-current");
+  if (cur) cur.textContent = TAB_NAMES[name] || name;
+  document.querySelectorAll("#mobile-menu button[data-tab]").forEach(b =>
+    b.classList.toggle("active", b.dataset.tab === name));
+  closeMobileMenu();
   if (name === "targets") renderTargets();
   if (name === "hack") renderHack();
   if (name === "scripts") renderScripts();
@@ -1540,6 +1592,9 @@ async function boot() {
   // tab buttons
   document.querySelectorAll(".tabs button").forEach(b =>
     b.addEventListener("click", () => switchTab(b.dataset.tab)));
+  // mobile: set the initial current-page label
+  const cur = document.getElementById("mobile-current");
+  if (cur) cur.textContent = TAB_NAMES[G.currentTab] || "Dashboard";
   $("logout-btn").addEventListener("click", async (e) => {
     e.preventDefault();
     await api("/api/logout", "POST");

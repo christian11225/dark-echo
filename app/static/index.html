@@ -18,6 +18,14 @@
     </div>
   </header>
 
+  <!-- mobile navigation (hamburger) — visible only on small screens -->
+  <div class="mobile-nav" id="mobile-nav">
+    <button class="hamburger" id="hamburger-btn" onclick="toggleMobileMenu()" aria-label="Open menu" aria-expanded="false">☰</button>
+    <span class="mobile-current" id="mobile-current">Dashboard</span>
+  </div>
+  <div class="mobile-menu hidden" id="mobile-menu"></div>
+  <div class="mobile-menu-backdrop hidden" id="mobile-menu-backdrop" onclick="toggleMobileMenu()"></div>
+
   <!-- resource bar -->
   <div class="resbar" id="resbar">
     <div class="res"><div class="label">Credits</div><div class="value" id="res-credits">0</div><div class="sub" id="rate-credits"></div></div>
