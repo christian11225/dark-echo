@@ -165,7 +165,10 @@ def generate_enemy(player_level: int, rng: random.Random, force_index: int = 0,
 
     # loot scales with the enemy's firewall (tougher fight = bigger reward),
     # kept modest so players must save up for store items
-    loot_base = (firewall * 0.16 + 18 * (1.12 ** (lvl - 1))) * tier_mult
+    # Active hacking must clearly out-earn idling, otherwise there is no reason
+    # to play the core loop. Firewall scales with player DPS, so stronger players
+    # earn more per hack — a self-balancing reward curve.
+    loot_base = (firewall * 0.42 + 30 * (1.14 ** (lvl - 1))) * tier_mult
     loot = {
         "credits": int(_scaled(loot_base, 0.85, 1.25, rng)),
         "data": int(_scaled(loot_base * 0.35, 0.85, 1.25, rng)),
