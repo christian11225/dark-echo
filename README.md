@@ -1,4 +1,10 @@
-# Dark Echo 🌒
+# Dark Echo 🌒 — DEPRECATED
+
+> [!WARNING]
+> **This project is deprecated and the production service is offline.**
+> Dark Echo has been replaced by **[Breach](https://github.com/christian11225/breach)**.
+> **Play Breach at https://christianhoek.nl** (alias: https://game.christianhoek.nl).
+> This repository is preserved for reference only; new development happens in Breach.
 
 **A tactical hacker idle RPG that runs in your browser.** Build a passive-income
 script empire while you sleep, then jack into targeted systems in turn-based
