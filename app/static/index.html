@@ -43,6 +43,7 @@
     <button data-tab="ports">🔌 Ports</button>
     <button data-tab="prestige">Identity</button>
     <button data-tab="ranks">Ranks</button>
+    <button data-tab="help">❓ Help</button>
   </nav>
 
   <!-- DASHBOARD -->
@@ -204,6 +205,18 @@
           <tbody id="ranks-tbody"></tbody>
         </table>
       </div>
+    </div>
+  </section>
+
+  <!-- HELP -->
+  <section id="tab-help" class="tab-page hidden">
+    <div class="panel" style="border-color:var(--green-dim)">
+      <h2>// HELP &amp; EXPLANATION</h2>
+      <p class="dim small mb">New to hacking games? Start here. Everything is explained in plain language.</p>
+      <div class="flex mb" style="gap:8px;flex-wrap:wrap">
+        <button class="btn small primary" onclick="resetHints()">↺ Show all tutorial tips again</button>
+      </div>
+      <div id="help-content"></div>
     </div>
   </section>
 </div>

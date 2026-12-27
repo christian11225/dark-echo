@@ -749,6 +749,15 @@ def api_hint_seen(body: HintBody, user: dict = Depends(full_user)):
     return with_state(user["id"], fn)
 
 
+@app.post("/api/hints/reset")
+def api_hints_reset(user: dict = Depends(full_user)):
+    """Clear all seen hints so the contextual tutorials show again."""
+    def fn(s):
+        s["seen_hints"] = []
+        return {"ok": True}
+    return with_state(user["id"], fn)
+
+
 # --- defence API -----------------------------------------------------------------
 
 @app.post("/api/defense/traceback")

@@ -81,79 +81,100 @@ function hideModal() { $("modal-backdrop").classList.add("hidden"); }
 const HINTS = {
   targets: {
     title: "// CHOOSING A TARGET",
-    html: `<p>Each target has a <span class="red">firewall</span> you must breach and a
-           <span class="amber">trace rate</span> that rises every turn.</p>
-           <p class="mt">Higher tiers (blue → amber → red tags) give better loot but hit harder.
-           Requirements are listed per target — level up and gain <span class="green">reputation</span> to unlock more.</p>`,
+    html: `<p>Every target has a <span class="red">firewall</span> — think of it as the target's
+           <b>health bar</b>. Bring it to 0 to win.</p>
+           <p class="mt">While you hack, your <span class="amber">trace</span> (how close they are to
+           catching <b>you</b>) goes up each turn. If it hits 100%, you lose.</p>
+           <p class="mt">The coloured tags show difficulty: <span class="green">green</span> = easy,
+           <span class="blue">blue</span> = even, <span class="amber">amber</span> = hard,
+           <span class="red">red</span> = deadly. Harder targets give better loot but fight back harder.
+           Some need a minimum <b>level</b> or <b>reputation</b> — you'll see that listed per target.</p>`,
   },
   hack: {
     title: "// HOW HACKING WORKS",
-    html: `<p>You have <span class="green">AP</span> (action points) per turn. Spend them on:</p>
-           <p class="mt"><span class="red">■ Exploits</span> — damage the firewall, but raise your <span class="amber">trace</span>.</p>
-           <p><span class="blue">■ Stealth</span> — lower your trace. No damage.</p>
-           <p><span class="amber">■ Utility</span> — <kbd>Port Scan</kbd> reveals which exploits are extra effective (weaknesses!).</p>
-           <p class="mt">Breach the firewall to <span class="red">0</span> before trace hits <span class="amber">100%</span> or you run out of turns.
-           Then press <kbd>End Turn</kbd> — the target counterattacks.</p>`,
+    html: `<p>Each turn you get <span class="green">AP</span> (action points) — your moves.
+           Spend them on three kinds of actions:</p>
+           <p class="mt"><span class="red">■ Exploits</span> — damage the firewall, but raise your trace. Your main attacks.</p>
+           <p><span class="blue">■ Stealth</span> — lower your trace. No damage, but keeps you hidden.</p>
+           <p><span class="amber">■ Utility</span> — <kbd>Port Scan</kbd> reveals which attack is extra
+           effective against this target (a <b>weakness</b>, shown as x2/x3).</p>
+           <p class="mt"><b>Win:</b> firewall to <span class="red">0</span> before trace hits
+           <span class="amber">100%</span> or you run out of turns. Out of AP? Press <kbd>End Turn</kbd>
+           — then the target counterattacks and your trace rises.</p>
+           <p class="mt"><b>Tip:</b> alternate different attacks for a <b>combo</b> bonus, and don't spam
+           one attack — the target <b>adapts</b> and takes less damage.</p>`,
   },
   scripts: {
-    title: "// PASSIVE INCOME",
-    html: `<p>Scripts earn <span class="green">credits</span> and <span class="blue">data</span> 24/7 — even while you're offline
-           (up to <span class="green">8 hours</span>, more via skills).</p>
-           <p class="mt">Each purchase makes the next one pricier. Use <kbd>Max</kbd> to buy as many as you can afford.
-           Reinvest hack loot here to snowball.</p>`,
+    title: "// PASSIVE INCOME (SCRIPTS)",
+    html: `<p>Scripts are little programs that earn <span class="green">credits</span> and
+           <span class="blue">data</span> for you <b>24/7 — even while you're offline</b>
+           (up to a few hours, more via skills).</p>
+           <p class="mt">Each script you buy makes the <b>next one pricier</b>. Use <kbd>Max</kbd> to buy
+           as many as you can afford. Reinvest your hack loot here to grow faster — this is how you snowball.</p>`,
   },
   skills: {
     title: "// SKILLS & RESEARCH",
-    html: `<p>Every level grants a <span class="green">skill point</span>. Spend them in three branches:
-           <span class="red">Black Hat</span> (damage), <span class="blue">Ghost</span> (stealth),
-           <span class="amber">Architect</span> (idle economy).</p>
-           <p class="mt"><span class="blue">Research</span> spends <span class="blue">data</span> to unlock new exploits and stealth moves —
-           stronger tools for harder targets.</p>`,
+    html: `<p>Every time you <b>level up</b> you get a <span class="green">skill point</span>.
+           Spend them in four branches:</p>
+           <p class="mt"><span class="red">Black Hat</span> (more damage/AP) ·
+           <span class="blue">Ghost</span> (stealth/loot) ·
+           <span class="amber">Architect</span> (idle income) ·
+           <span class="green">Sentinel</span> (defence against raids).</p>
+           <p class="mt"><span class="blue">Research</span> spends <span class="blue">data</span> to unlock
+           new, stronger attacks — you'll need them for harder targets.</p>`,
   },
   loot: {
     title: "// LOOT & RARITY",
-    html: `<p>Winning hacks can drop items in five rarities:
-           <span style="color:#9aa89a">Common</span> →
+    html: `<p>Winning hacks can drop items. They come in five rarities, from common to legendary:</p>
+           <p class="mt"><span style="color:#9aa89a">Common</span> →
            <span style="color:#33ff66">Uncommon</span> →
            <span style="color:#55aaff">Rare</span> →
            <span style="color:#cc66ff">Epic</span> →
-           <span style="color:#ffaa00">Legendary</span>.</p>
-           <p class="mt"><span class="green">Gear</span> can be equipped (max 3) for permanent bonuses.
-           <span class="amber">Titles</span> are cosmetic. Higher-tier targets drop better items.
-           Hunt that <span style="color:#ffaa00">Legendary</span>!</p>`,
+           <span style="color:#ffaa00">Legendary</span></p>
+           <p class="mt"><span class="green">Gear</span> can be equipped (max 3 at a time) for permanent
+           bonuses — higher-<b>level</b> gear is stronger. <span class="amber">Titles</span> are just for
+           show next to your name. Harder targets drop better loot, so hunt that
+           <span style="color:#ffaa00">Legendary</span>!</p>`,
   },
   prestige: {
-    title: "// IDENTITY & HEAT",
-    html: `<p><span class="amber">Heat</span> rises when you hack. At <span class="red">100%</span> the police raid you and you lose 25% of your credits.
-           Use <kbd>Lay Low</kbd> to cool down.</p>
-           <p class="mt"><span class="green">Burn Identity</span> (prestige) resets your level & scripts but grants a
-           <span class="amber">permanent multiplier</span>. You keep reputation, research and cleared targets.</p>`,
+    title: "// IDENTITY, HEAT & DEFENCE",
+    html: `<p><span class="amber">Heat</span> is how much attention the police have on you.
+           Hacking raises it. At <span class="red">100%</span> they raid you and you lose credits.
+           Use <kbd>Lay Low</kbd> (costs credits) to cool down.</p>
+           <p class="mt"><b>Offline raids:</b> while you're away, others may hack <b>you</b> and steal
+           credits. Firewall/antivirus gear and the <span class="green">Sentinel</span> skill reduce this.</p>
+           <p class="mt"><span class="green">Burn Identity</span> (prestige) resets your level &amp; scripts
+           for a <span class="amber">permanent multiplier</span>. You keep your reputation, research and items.
+           You can do this forever.</p>`,
   },
   store: {
-    title: "// STORE & BLACK MARKET",
-    html: `<p>Buy gear, rare scripts and exclusive exploits with <span class="green">credits</span>.
-           The stock <span class="amber">rotates every few hours</span> — log back in to see new items.</p>
-           <p class="mt">The <span class="amber">Black Market</span> carries ultra-rare legendaries.
-           Sell <span class="blue">duplicate gear</span> at the bottom for credits.
-           Antivirus & firewall gear here protect you from <span class="red">offline raids</span>.</p>`,
+    title: "// STORE, BLACK MARKET & CRATES",
+    html: `<p>Spend <span class="green">credits</span> on gear, scripts and rare exploits.
+           The stock <span class="amber">rotates every few hours</span>, so log back in for new items.
+           Gear here has a <b>level</b> — higher level = stronger but much pricier.</p>
+           <p class="mt">The <span class="amber">Black Market</span> has ultra-rare legendaries.
+           Sell <span class="blue">duplicate gear</span> at the bottom for credits.</p>
+           <p class="mt">📦 <b>Crypto Crates</b>: gamble <span class="amber">₿ crypto</span> (earned in
+           🔌 Ports) for a chance at permanent upgrades. Usually you get credits/XP — rarely the big ones.</p>`,
   },
   bank: {
     title: "// BANK HEIST (CODEBREAKER)",
-    html: `<p>Crack the vault code by <span class="blue">deduction</span>. Each guess returns
-           <span class="green">exact</span> (right digit, right place) and
-           <span class="amber">partial</span> (right digit, wrong place) counts.</p>
-           <p class="mt">Use the hints to narrow it down. Fewer attempts = bigger reward.
-           Limited to <span class="amber">3 heists per hour</span>, but the loot beats normal hacking.</p>`,
+    html: `<p>A logic puzzle. The bank has a secret <b>code</b> (a row of digits). You guess, and after
+           each guess you learn two things:</p>
+           <p class="mt"><span class="green">exact</span> = how many digits are right <b>and</b> in the
+           right position. <span class="amber">partial</span> = right digit but <b>wrong</b> position.</p>
+           <p class="mt">Use those clues to narrow it down (like the game Mastermind). Fewer guesses =
+           bigger reward. Max <span class="amber">3 heists per hour</span>, but the loot beats normal hacking.</p>`,
   },
   ports: {
     title: "// PORT OVERRIDE (FIREWALL GRID)",
-    html: `<p><b>Doel:</b> maak <b>alle</b> poorten <span class="green">groen ○</span> (dicht).
-           <span class="red">◉ rood</span> = open, moet weg.</p>
-           <p class="mt">Klik een poort → <b>die poort én zijn buren</b> (boven/onder/links/rechts)
-           wisselt van kleur. Je moet dus vooruitdenken: elke klik zet ook buren om.</p>
-           <p class="mt"> Minder zetten dan <span class="amber">par</span> = meer
-           <span class="amber">₿ crypto</span> voor de 📦 Crates in de Store.
-           Max <span class="amber">5 grids per uur</span>.</p>`,
+    html: `<p>A grid puzzle. <b>Goal: make every port <span class="green">green ○</span></b> (shut).
+           <span class="red">◉ red</span> = a port that's still open and must be closed.</p>
+           <p class="mt">Clicking a port flips <b>that port AND its neighbours</b> (up/down/left/right)
+           to the other colour. So think ahead — one click changes several ports at once.</p>
+           <p class="mt">Solve in fewer moves than <span class="amber">par</span> for bonus
+           <span class="amber">₿ crypto</span>, which you gamble in the Store's 📦 Crates.
+           Max <span class="amber">5 grids per hour</span>.</p>`,
   },
 };
 
@@ -276,6 +297,7 @@ function render() {
   if (G.currentTab === "ports") renderPorts();
   if (G.currentTab === "prestige") renderPrestige();
   if (G.currentTab === "ranks") renderRanks();
+  if (G.currentTab === "help") renderHelp();
 
   // loot tab badge: show inventory count
   const invCount = (s.inventory || []).length;
@@ -1062,6 +1084,90 @@ async function sellStoreItem(uid) {
 
 let cbSelection = [];   // current code being entered
 
+// ---------- help / explanation -------------------------------------------------
+
+const GLOSSARY = [
+  ["Credits", "The main money in the game. Earn it by hacking targets and with idle scripts. Spend it on scripts, gear and store items."],
+  ["Data", "A second resource, shown in blue. You spend it on Research to unlock new attacks. Earned by hacking and scripts."],
+  ["Crypto (₿)", "A rare premium currency. You only earn it in the 🔌 Ports puzzle. Spend it on 📦 Crates in the Store for permanent upgrades."],
+  ["Firewall", "The 'health bar' of a target. Bring it to 0 to win the hack. Shown in red."],
+  ["Trace", "How close the target is to catching YOU. It rises each turn and when you attack. If it hits 100% you lose. Shown in amber. Keep it low!"],
+  ["AP (Action Points)", "Your moves per turn. Every attack costs AP. You get a few each turn (base 3, more via the Overclock skill). When AP is gone, press End Turn."],
+  ["Exploit", "An attack that damages the firewall but raises your trace. The red actions."],
+  ["Stealth", "A move that lowers your trace instead of damaging. The blue actions. Use them to stay hidden."],
+  ["Utility", "Support actions like Port Scan (reveals weaknesses) and Deep Scan. The amber actions."],
+  ["Weakness", "Some targets take extra damage from a specific exploit (shown as x2, x3…). Scan to discover them."],
+  ["Resistance", "If you use the SAME attack repeatedly on one target, it adapts and takes less damage. Rotate your attacks!"],
+  ["Combo", "Alternating between different attacks builds a damage bonus (up to +40%). Repeating the same attack resets it."],
+  ["Turn", "One round of a hack. You spend AP, then press End Turn and the target counterattacks (trace goes up)."],
+  ["Heat", "How much attention the police have on you. Hacking raises it. At 100% you get raided and lose credits. Use Lay Low to cool down."],
+  ["Reputation (rep)", "A score for beating story targets. Some targets require a minimum rep to attempt."],
+  ["Level & XP", "You gain XP from hacks. Level up to get skill points and unlock harder targets. Levels go on forever."],
+  ["Skill Point", "Earned each level. Spend them in the Skills tab on permanent bonuses (damage, stealth, idle income, defence)."],
+  ["Scripts", "Automated programs that earn credits/data for you 24/7, even while offline. Buy them in the Scripts tab. Each next one costs more."],
+  ["Loot / Rarity", "Items dropped by targets. Five rarities: Common → Uncommon → Rare → Epic → Legendary. Better targets drop better loot."],
+  ["Gear", "Equippable items (max 3) giving permanent bonuses. Higher-level gear is stronger."],
+  ["Prestige / Burn Identity", "Reset your level and scripts for a permanent multiplier. You keep reputation, research and items. Repeatable forever."],
+  ["Offline raids", "While you're away, others may hack YOU and steal credits. Firewall/antivirus gear and the Sentinel skill reduce this."],
+  ["Par", "In the Ports puzzle: the target number of moves. Solve in fewer moves than par for bonus crypto."],
+];
+
+const HELP_SECTIONS = [
+  ["The goal", `
+    <p>You play a hacker climbing from nobody to legend. There is no end — levels go on forever.
+    You become stronger by <b>hacking targets</b> (active) and by building <b>idle scripts</b> that earn while you're away (passive).</p>`],
+  ["The two loops", `
+    <p><b>1. Active hacking (Targets tab):</b> pick a target, then fight its firewall turn-by-turn.
+    Spend AP on attacks, watch your trace, and win before you're caught.</p>
+    <p><b>2. Idle income (Scripts tab):</b> buy scripts that generate credits &amp; data 24/7.
+    Reinvest your hack loot here to grow faster.</p>
+    <p><b>3. Puzzles (Bank &amp; Ports tabs):</b> two mini-games for big rewards —
+    the Bank Heist (deduction) and Port Override (a grid puzzle) that earns crypto.</p>`],
+  ["How a hack works", `
+    <p>Each turn you get <b>AP</b> (action points). Spend them on:</p>
+    <ul style="margin:6px 0 6px 18px;line-height:1.8">
+      <li><span class="red">Exploits</span> — damage the firewall, but raise trace.</li>
+      <li><span class="blue">Stealth</span> — lower your trace (no damage).</li>
+      <li><span class="amber">Utility</span> — scan to reveal weaknesses.</li>
+    </ul>
+    <p>When you're out of AP, press <b>End Turn</b> — the target raises your trace.
+    Win by bringing the firewall to 0 before trace hits 100% or you run out of turns.</p>
+    <p><b>Tip:</b> alternate different attacks for a combo bonus, and don't spam one attack (the target adapts).</p>`],
+  ["Making progress", `
+    <p>Win hacks → earn credits, data, XP and loot → buy scripts &amp; skills → unlock harder targets → earn more.
+    Stuck? Do the Bank/Ports puzzles for a boost, or lay low if your heat is high.</p>`],
+];
+
+function renderHelp() {
+  const el = $("help-content");
+  if (!el) return;
+  const glossaryHtml = GLOSSARY.map(([term, def]) => `
+    <div class="help-term">
+      <div class="help-term-name">${esc(term)}</div>
+      <div class="help-term-def">${esc(def)}</div>
+    </div>`).join("");
+  const sectionsHtml = HELP_SECTIONS.map(([title, html]) => `
+    <div class="help-section">
+      <h3>${esc(title)}</h3>
+      ${html}
+    </div>`).join("");
+  el.innerHTML = `
+    ${sectionsHtml}
+    <div class="help-section">
+      <h3>📖 Glossary — what the terms mean</h3>
+      <p class="dim small mb">New to this? These are the words the game uses, in plain language.</p>
+      <div class="help-glossary">${glossaryHtml}</div>
+    </div>`;
+}
+
+async function resetHints() {
+  try {
+    await api("/api/hints/reset", "POST");
+    if (G.state) G.state.seen_hints = [];
+    toast("All tutorial tips will show again as you visit each screen.");
+  } catch (e) { toast(e.message, true); }
+}
+
 // ---------- port override (firewall grid) -------------------------------------------------
 
 async function renderPorts() {
@@ -1389,6 +1495,7 @@ function switchTab(name) {
   if (name === "ports") renderPorts();
   if (name === "prestige") renderPrestige();
   if (name === "ranks") renderRanks();
+  if (name === "help") renderHelp();
   maybeShowHint(name);
 }
 
